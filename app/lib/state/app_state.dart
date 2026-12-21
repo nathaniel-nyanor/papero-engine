@@ -155,6 +155,7 @@ class AppState extends ChangeNotifier {
           id: pageId,
           originalPath: copied,
           adjustments: _defaultOptions,
+          enhanceMode: EnhanceMode.paperoAuto,
           status: PageStatus.queued,
         ),
       );
@@ -258,6 +259,7 @@ class AppState extends ChangeNotifier {
       if (p.id != pageId) return p;
       return p.copyWith(
         rotationQuarterTurns: (p.rotationQuarterTurns + delta) % 4,
+        clearCrop: true,
         status: PageStatus.analyzing,
         clearError: true,
       );
@@ -272,6 +274,9 @@ class AppState extends ChangeNotifier {
     String pageId, {
     Adjustments? adjustments,
     PageOverride? override,
+    EnhanceMode? enhanceMode,
+    List<Point>? cropCorners,
+    bool clearCrop = false,
   }) async {
     final doc = findDocument(docId);
     if (doc == null) return;
@@ -280,6 +285,9 @@ class AppState extends ChangeNotifier {
       return p.copyWith(
         adjustments: adjustments ?? p.adjustments,
         override: override ?? p.override,
+        enhanceMode: enhanceMode ?? p.enhanceMode,
+        cropCorners: cropCorners,
+        clearCrop: clearCrop,
         status: PageStatus.restoring,
         clearError: true,
       );
@@ -359,6 +367,8 @@ class AppState extends ChangeNotifier {
           Adjustments adjustments,
           PageOverride override,
           int rotationQuarterTurns,
+          EnhanceMode enhanceMode,
+          List<Point>? cropCorners,
         })>[];
         for (final page in doc.pages) {
           final out = await _store.outputPaths(doc.id, page.id);
@@ -369,6 +379,8 @@ class AppState extends ChangeNotifier {
             adjustments: page.adjustments,
             override: page.override,
             rotationQuarterTurns: page.rotationQuarterTurns,
+            enhanceMode: page.enhanceMode,
+            cropCorners: page.cropCorners,
           ));
         }
         final results = await ProcessingService.processBatch(items: items);
@@ -418,6 +430,8 @@ class AppState extends ChangeNotifier {
         adjustments: page.adjustments,
         override: page.override,
         rotationQuarterTurns: page.rotationQuarterTurns,
+        enhanceMode: page.enhanceMode,
+        cropCorners: page.cropCorners,
       );
       final current = findDocument(docId);
       if (current == null) return;

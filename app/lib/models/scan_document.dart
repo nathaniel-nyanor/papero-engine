@@ -37,6 +37,9 @@ class PageDiagnostics {
   final double aspect;
   final int originalWidth;
   final int originalHeight;
+  final bool paperoApplied;
+  final EnhanceMode enhanceMode;
+  final bool cropApplied;
 
   const PageDiagnostics({
     required this.angle,
@@ -55,9 +58,18 @@ class PageDiagnostics {
     required this.aspect,
     required this.originalWidth,
     required this.originalHeight,
+    this.paperoApplied = true,
+    this.enhanceMode = EnhanceMode.paperoAuto,
+    this.cropApplied = false,
   });
 
-  factory PageDiagnostics.fromAnalysis(Analysis a, int width, int height) {
+  factory PageDiagnostics.fromAnalysis(
+    Analysis a,
+    int width,
+    int height, {
+    EnhanceMode enhanceMode = EnhanceMode.paperoAuto,
+    bool cropApplied = false,
+  }) {
     final stock = a.stock;
     final hasFrame = stock != null &&
         (stock.frame.top > 0 ||
@@ -84,35 +96,47 @@ class PageDiagnostics {
       aspect: a.aspect,
       originalWidth: width,
       originalHeight: height,
+      paperoApplied: stock != null,
+      enhanceMode: enhanceMode,
+      cropApplied: cropApplied,
     );
   }
 
-  /// Plain-language summary explaining what the engine found implicitly.
+  /// Plain-language summary explaining what actually ran on this page.
   String get summary {
     final notes = <String>[];
-    if (isPhotoCapture) {
-      notes.add('Perspective corrected');
-    } else if (angle.abs() >= 0.05) {
-      final dir = angle > 0 ? 'clockwise' : 'counter-clockwise';
-      notes.add('Levelled ${angle.abs().toStringAsFixed(1)}° ($dir)');
+    if (cropApplied) notes.add('Perspective cropped');
+    if (enhanceMode != EnhanceMode.paperoAuto) {
+      notes.add('${enhanceMode.label} scan filter');
+      notes.add('Shadows flattened');
+    } else if (!paperoApplied) {
+      notes.add('Auto-detect skipped (no clean edges)');
     } else {
-      notes.add('Already level');
-    }
-    if (hasShadows) {
-      notes.add('Shadows softened');
-    }
-    if (hasBleed) {
-      notes.add('Show-through reduced');
-    }
-    if (isRuled) {
-      notes.add('Ruled frame detected');
+      if (isPhotoCapture) {
+        notes.add('Perspective corrected');
+      } else if (angle.abs() >= 0.05) {
+        final dir = angle > 0 ? 'clockwise' : 'counter-clockwise';
+        notes.add('Levelled ${angle.abs().toStringAsFixed(1)}° ($dir)');
+      } else {
+        notes.add('Already level');
+      }
+      if (hasShadows) notes.add('Shadows softened');
+      if (hasBleed) notes.add('Show-through reduced');
+      if (isRuled) notes.add('Ruled frame detected');
     }
     return notes.join(' · ');
   }
 
+  /// True when Papero Auto could not detect the paper and no enhancer ran.
+  bool get autoSkipped =>
+      enhanceMode == EnhanceMode.paperoAuto && !paperoApplied && !cropApplied;
+
   /// Plain-language reason why a page may deserve a quick human check.
   String? get reviewReason {
-    if (!review) return null;
+    if (autoSkipped) {
+      return 'Papero Auto skipped this photo because clean page edges were not found (e.g. sideways, folded, or cropped). Try rotating, switching to Color / B&W, or using Crop & Dewarp.';
+    }
+    if (!review || enhanceMode != EnhanceMode.paperoAuto) return null;
     if (angle.abs() > 3) {
       return 'Large tilt (${angle.toStringAsFixed(1)}°) detected. Verify the page looks level before exporting.';
     }
@@ -142,6 +166,9 @@ class PageDiagnostics {
         'aspect': aspect,
         'originalWidth': originalWidth,
         'originalHeight': originalHeight,
+        'paperoApplied': paperoApplied,
+        'enhanceMode': enhanceMode.index,
+        'cropApplied': cropApplied,
       };
 
   factory PageDiagnostics.fromJson(Map<String, dynamic> json) =>
@@ -162,6 +189,11 @@ class PageDiagnostics {
         aspect: (json['aspect'] as num?)?.toDouble() ?? 0.75,
         originalWidth: json['originalWidth'] as int? ?? 1000,
         originalHeight: json['originalHeight'] as int? ?? 1400,
+        paperoApplied: json['paperoApplied'] as bool? ?? true,
+        enhanceMode: EnhanceMode.values[
+            ((json['enhanceMode'] as int?) ?? 0)
+                .clamp(0, EnhanceMode.values.length - 1)],
+        cropApplied: json['cropApplied'] as bool? ?? false,
       );
 }
 
@@ -176,6 +208,8 @@ class ScanPage {
   final PageStatus status;
   final String? errorMessage;
   final int rotationQuarterTurns;
+  final EnhanceMode enhanceMode;
+  final List<Point>? cropCorners;
 
   const ScanPage({
     required this.id,
@@ -188,6 +222,8 @@ class ScanPage {
     this.status = PageStatus.queued,
     this.errorMessage,
     this.rotationQuarterTurns = 0,
+    this.enhanceMode = EnhanceMode.enhancedColor,
+    this.cropCorners,
   });
 
   ScanPage copyWith({
@@ -201,6 +237,9 @@ class ScanPage {
     String? errorMessage,
     bool clearError = false,
     int? rotationQuarterTurns,
+    EnhanceMode? enhanceMode,
+    List<Point>? cropCorners,
+    bool clearCrop = false,
   }) =>
       ScanPage(
         id: id,
@@ -213,14 +252,20 @@ class ScanPage {
         status: status ?? this.status,
         errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
         rotationQuarterTurns: rotationQuarterTurns ?? this.rotationQuarterTurns,
+        enhanceMode: enhanceMode ?? this.enhanceMode,
+        cropCorners: clearCrop ? null : (cropCorners ?? this.cropCorners),
       );
 
   String get statusLabel => switch (status) {
-        PageStatus.queued => 'Queued for analysis',
+        PageStatus.queued => 'Queued for processing',
         PageStatus.analyzing => 'Measuring paper & alignment…',
-        PageStatus.restoring => 'Applying cleanup & tone…',
-        PageStatus.ready =>
-          diagnostics?.review == true ? 'Ready · Review recommended' : 'Ready',
+        PageStatus.restoring => 'Enhancing & flattening shadows…',
+        PageStatus.ready => diagnostics?.autoSkipped == true
+            ? 'Auto skipped · Needs review'
+            : (diagnostics?.review == true &&
+                    enhanceMode == EnhanceMode.paperoAuto
+                ? 'Ready · Review recommended'
+                : 'Ready'),
         PageStatus.error => errorMessage ?? 'Processing failed',
       };
 
@@ -234,6 +279,10 @@ class ScanPage {
         'diagnostics': diagnostics?.toJson(),
         'status': status == PageStatus.ready ? 'ready' : 'queued',
         'rotationQuarterTurns': rotationQuarterTurns,
+        'enhanceMode': enhanceMode.index,
+        if (cropCorners != null)
+          'cropCorners':
+              cropCorners!.map((p) => {'x': p.x, 'y': p.y}).toList(),
       };
 
   factory ScanPage.fromJson(Map<String, dynamic> json) => ScanPage(
@@ -256,6 +305,15 @@ class ScanPage {
             ? PageStatus.ready
             : PageStatus.queued,
         rotationQuarterTurns: json['rotationQuarterTurns'] as int? ?? 0,
+        enhanceMode: EnhanceMode.values[
+            ((json['enhanceMode'] as int?) ?? 1)
+                .clamp(0, EnhanceMode.values.length - 1)],
+        cropCorners: (json['cropCorners'] as List<dynamic>?)
+            ?.map((e) => Point(
+                  ((e as Map<String, dynamic>)['x'] as num).toDouble(),
+                  (e['y'] as num).toDouble(),
+                ))
+            .toList(),
       );
 }
 

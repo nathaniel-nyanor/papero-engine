@@ -424,10 +424,10 @@ class _PageRowTile extends StatelessWidget {
                 ),
               ),
               IconButton(
-                tooltip: 'Rotate 90°',
+                tooltip: 'Rotate 90° clockwise',
                 onPressed: isBusy ? null : onRotate,
                 icon: HugeIcon(
-                  icon: HugeIcons.strokeRoundedRotateRight01,
+                  icon: HugeIcons.strokeRoundedRotateClockwise,
                   size: 18,
                   color: c.inkSecondary,
                 ),

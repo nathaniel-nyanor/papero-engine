@@ -11,6 +11,8 @@ class BeforeAfterView extends StatefulWidget {
   final String? restoredPath;
   final bool isProcessing;
   final int cacheBust;
+  final int rotationQuarterTurns;
+  final String rightLabel;
 
   const BeforeAfterView({
     super.key,
@@ -18,6 +20,8 @@ class BeforeAfterView extends StatefulWidget {
     required this.restoredPath,
     required this.isProcessing,
     this.cacheBust = 0,
+    this.rotationQuarterTurns = 0,
+    this.rightLabel = 'Enhanced',
   });
 
   @override
@@ -33,12 +37,22 @@ class _BeforeAfterViewState extends State<BeforeAfterView> {
     final c = PaperoColors.of(context);
     final hasRestored =
         widget.restoredPath != null && File(widget.restoredPath!).existsSync();
+    final turns = widget.rotationQuarterTurns % 4;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final w = constraints.maxWidth;
         final h = constraints.maxHeight;
         final handleX = (w * _split).clamp(24.0, w - 24.0);
+
+        final originalWidget = RotatedBox(
+          quarterTurns: turns,
+          child: Image.file(
+            File(widget.originalPath),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          ),
+        );
 
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -75,19 +89,11 @@ class _BeforeAfterViewState extends State<BeforeAfterView> {
                     gaplessPlayback: true,
                   )
                 else
-                  Image.file(
-                    File(widget.originalPath),
-                    fit: BoxFit.contain,
-                    gaplessPlayback: true,
-                  ),
+                  originalWidget,
                 if (hasRestored && !_showOriginalOnly)
                   ClipRect(
                     clipper: _LeftClipper(handleX),
-                    child: Image.file(
-                      File(widget.originalPath),
-                      fit: BoxFit.contain,
-                      gaplessPlayback: true,
-                    ),
+                    child: originalWidget,
                   ),
                 if (hasRestored && !_showOriginalOnly)
                   Positioned(
@@ -112,7 +118,7 @@ class _BeforeAfterViewState extends State<BeforeAfterView> {
                       ),
                       child: Center(
                         child: HugeIcon(
-                          icon: HugeIcons.strokeRoundedArrowUpDown,
+                          icon: HugeIcons.strokeRoundedArrowLeftRight,
                           size: 16,
                           color: c.bg,
                         ),
@@ -128,10 +134,10 @@ class _BeforeAfterViewState extends State<BeforeAfterView> {
                   ),
                 ),
                 if (hasRestored && !_showOriginalOnly)
-                  const Positioned(
+                  Positioned(
                     right: 12,
                     top: 12,
-                    child: _PillLabel(text: 'Restored'),
+                    child: _PillLabel(text: widget.rightLabel),
                   ),
                 if (widget.isProcessing)
                   Positioned(
