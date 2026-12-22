@@ -99,15 +99,17 @@ Raster _composeAffine({
   required double angleRad,
   required Analysis analysis,
   required bool fillPaper,
+  RGB? fillPaperRgb,
 }) {
   final w = source.width;
   final h = source.height;
   final srcData = source.data;
   final clnData = cleaned?.data;
   final out = Uint8ClampedList(outW * outH * 4);
-  final paper = analysis.paper;
+  final paper = fillPaperRgb ?? analysis.paper;
   final stock = analysis.stock;
-  final hasGrain = fillPaper && stock != null && stock.grain > 0.3;
+  final hasGrain =
+      fillPaperRgb == null && fillPaper && stock != null && stock.grain > 0.3;
 
   final invSx = 1 / ((outW / w) * sx);
   final invSy = 1 / ((outH / h) * sy);
@@ -174,6 +176,97 @@ Raster _composeAffine({
   return Raster(width: outW, height: outH, data: out);
 }
 
+/// Applies geometric straightening, perspective projection, centering, and
+/// batch registration ONLY (no illumination cleanup or tone filtering).
+Raster rectifyGeometry(
+  Raster source,
+  Analysis analysis, {
+  Adjustments options = defaultAdjustments,
+  PageOverride override = const PageOverride(),
+  Registration? registration,
+  RGB? fillPaperRgb,
+  bool allowPerspective = true,
+}) {
+  final w = source.width;
+  final h = source.height;
+  final pos = position(analysis, options, override);
+  final angle = pos.angle;
+  final shift = pos.shift;
+  final fit = pos.fit;
+  final layout = activeLayout(options, registration);
+  final factor = layout?.size != null
+      ? layout!.size!.width / layout.size!.height
+      : w / h;
+  final edge = math.max(w, h);
+  final width = math.max(1, (edge * math.min(factor, 1.0)).round());
+  final height = math.max(1, (edge * math.min(1.0 / factor, 1.0)).round());
+  final rectify = allowPerspective &&
+      analysis.box != null &&
+      analysis.corners != null &&
+      options.straighten;
+  final sx = layout?.width ?? fit;
+  final sy = layout?.height ?? fit;
+  final dx = (shift / 100) * width * (analysis.capture != null ? 1 : sx);
+  final dy = (layout?.offset ?? 0) * height * sy;
+
+  if (rectify) {
+    final effectiveAnalysis = fillPaperRgb != null
+        ? Analysis(
+            angle: analysis.angle,
+            shift: analysis.shift,
+            unrotatedShift: analysis.unrotatedShift,
+            review: analysis.review,
+            paper: fillPaperRgb,
+            stock: null,
+            ink: analysis.ink,
+            print: analysis.print,
+            box: analysis.box,
+            ruled: analysis.ruled,
+            capture: analysis.capture,
+            corners: analysis.corners,
+            aspect: analysis.aspect,
+            likelySideways: analysis.likelySideways,
+          )
+        : analysis;
+    final geometry = Geometry(
+      width: width,
+      height: height,
+      sx: sx,
+      sy: sy,
+      dx: dx,
+      dy: dy,
+      angle: angle * radians,
+    );
+    return project(source, effectiveAnalysis, geometry);
+  }
+
+  final needsTransform = angle != 0 ||
+      dx != 0 ||
+      dy != 0 ||
+      sx != 1 ||
+      sy != 1 ||
+      width != w ||
+      height != h;
+  if (!needsTransform) return source.clone();
+
+  final fillPaper = angle != 0 || dx != 0 || dy != 0 || sx < 1 || sy < 1;
+  return _composeAffine(
+    source: source,
+    cleaned: null,
+    amount: 0,
+    outW: width,
+    outH: height,
+    sx: sx,
+    sy: sy,
+    dx: dx,
+    dy: dy,
+    angleRad: angle * radians,
+    analysis: analysis,
+    fillPaper: fillPaper,
+    fillPaperRgb: fillPaperRgb,
+  );
+}
+
 /// Restore a page using precomputed [analysis] and optional batch [registration].
 Raster restore(
   Raster source,
@@ -210,6 +303,12 @@ Raster restore(
 
   Raster output;
   if (rectify) {
+    Raster projectInput = source;
+    if (amount > 0) {
+      final cleaned = source.clone();
+      cleanScan(cleaned, analysis, null, amount);
+      projectInput = cleaned;
+    }
     final geometry = Geometry(
       width: width,
       height: height,
@@ -219,7 +318,7 @@ Raster restore(
       dy: dy,
       angle: angle * radians,
     );
-    output = project(source, analysis, geometry);
+    output = project(projectInput, analysis, geometry);
     if (cleanup > 0) cleanPhoto(output, analysis, geometry, cleanup);
   } else {
     Raster? cleaned;
@@ -246,9 +345,9 @@ Raster restore(
 
   final needsTone = options.contrast > 0 ||
       options.deyellow > 0 ||
-      (analysis.ink != null &&
-          (options.sharpen > 0 ||
-              (options.showThrough && analysis.ink!.bleed > 0)));
+      options.brightness != 0 ||
+      options.sharpen > 0 ||
+      (analysis.ink != null && options.showThrough && analysis.ink!.bleed > 0);
   if (needsTone) {
     finishScan(output, analysis.paper, analysis.ink, options);
   }

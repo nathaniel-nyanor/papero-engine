@@ -66,52 +66,57 @@ img.Image _capLongEdge(img.Image image, int maxEdge) {
   );
 }
 
-Raster _applyEnhanceAndRotate(
-  Raster raster,
-  Analysis analysis,
-  Adjustments adjustments,
-  PageOverride override,
-  Registration? reg,
-  EnhanceMode enhanceMode,
-  bool hasManualCrop,
-) {
-  if (enhanceMode == EnhanceMode.paperoAuto) {
-    return restore(raster, analysis, adjustments, override, reg);
+Future<Raster> _decodeWorkingRaster(
+  String originalPath,
+  int rotationQuarterTurns,
+  List<Point>? cropCorners,
+  int maxEdge,
+) async {
+  final rawBytes = await File(originalPath).readAsBytes();
+  var decoded = img.decodeImage(rawBytes);
+  if (decoded == null) {
+    throw const FormatException('Could not decode this image file.');
   }
-  // If user chose a manual angle override or straighten on a cropped/phone photo,
-  // rotate gently via restore (without Papero's archival cleanup wiping color).
-  Raster working = raster;
-  if (override.angle != null && override.angle!.abs() > 0.01) {
-    working = restore(
-      raster,
-      analysis,
-      adjustments.copyWith(
-        clean: false,
-        contrast: 0,
-        deyellow: 0,
-        sharpen: 0,
-        showThrough: false,
-        center: false,
-        match: false,
-      ),
-      override,
-      null,
-    );
+  decoded = img.bakeOrientation(decoded);
+  decoded = _applyQuarterTurns(decoded, rotationQuarterTurns);
+  decoded = _capLongEdge(decoded, maxEdge);
+
+  var raster = _imageToRaster(decoded);
+  if (cropCorners != null && cropCorners.length == 4) {
+    raster = warpQuad(raster, cropCorners, maxEdge: maxEdge);
   }
-  return enhanceDocument(
-    working,
-    mode: enhanceMode,
-    strength: adjustments.clean ? adjustments.strength : 0,
-    contrast: adjustments.contrast,
-    deyellow: adjustments.deyellow,
-  );
+  return raster;
 }
 
 class ProcessingService {
   static const int maxWorkingEdge = 2048;
 
-  /// Runs the pure-Dart Papero Engine + optional phone-scan enhancement inside
-  /// a background isolate so the UI remains responsive offline.
+  /// Stage 1 of memory-safe batch processing: measures a single page on a
+  /// downscaled copy inside an isolate and returns only its compact [Analysis]
+  /// and [PageSize], freeing the full pixel buffer immediately.
+  static Future<({Analysis analysis, PageSize size})> measurePageFile({
+    required String originalPath,
+    required int rotationQuarterTurns,
+    List<Point>? cropCorners,
+  }) {
+    return Isolate.run(() async {
+      final raster = await _decodeWorkingRaster(
+        originalPath,
+        rotationQuarterTurns,
+        cropCorners,
+        maxWorkingEdge,
+      );
+      final analysis = analyzePage(raster);
+      return (
+        analysis: analysis,
+        size: PageSize(raster.width.toDouble(), raster.height.toDouble()),
+      );
+    });
+  }
+
+  /// Renders a single page through the unified pure-Dart engine pipeline in a
+  /// background isolate, optionally using precomputed [registration] for
+  /// consistent multi-page margins.
   static Future<ProcessedPageResult> processPage({
     required String originalPath,
     required String restoredPath,
@@ -121,33 +126,27 @@ class ProcessingService {
     required int rotationQuarterTurns,
     EnhanceMode enhanceMode = EnhanceMode.enhancedColor,
     List<Point>? cropCorners,
+    Registration? registration,
   }) {
     return Isolate.run(() async {
-      final rawBytes = await File(originalPath).readAsBytes();
-      var decoded = img.decodeImage(rawBytes);
-      if (decoded == null) {
-        throw const FormatException('Could not decode this image file.');
-      }
-      decoded = img.bakeOrientation(decoded);
-      decoded = _applyQuarterTurns(decoded, rotationQuarterTurns);
-      decoded = _capLongEdge(decoded, maxWorkingEdge);
-
-      var raster = _imageToRaster(decoded);
       final hasCrop = cropCorners != null && cropCorners.length == 4;
-      if (hasCrop) {
-        raster = warpQuad(raster, cropCorners, maxEdge: maxWorkingEdge);
-      }
+      final raster = await _decodeWorkingRaster(
+        originalPath,
+        rotationQuarterTurns,
+        cropCorners,
+        maxWorkingEdge,
+      );
 
       final analysis = analyzePage(raster);
-      final regs = register({0: analysis});
-      final restored = _applyEnhanceAndRotate(
-        raster,
-        analysis,
-        adjustments,
-        override,
-        regs[0],
-        enhanceMode,
-        hasCrop,
+      final effectiveReg = registration ?? register({0: analysis})[0];
+      final restored = runEnginePipeline(
+        source: raster,
+        analysis: analysis,
+        adjustments: adjustments,
+        override: override,
+        registration: effectiveReg,
+        enhanceMode: enhanceMode,
+        manualCropApplied: hasCrop,
       );
 
       final restoredImage = _rasterToImage(restored);
@@ -169,90 +168,6 @@ class ProcessingService {
         restoredPath: restoredPath,
         thumbnailPath: thumbnailPath,
       );
-    });
-  }
-
-  /// Processes a batch of pages together using Papero's multi-page `register`
-  /// so recurring archival layouts share consistent margins and scale.
-  static Future<List<ProcessedPageResult>> processBatch({
-    required List<({
-      String originalPath,
-      String restoredPath,
-      String thumbnailPath,
-      Adjustments adjustments,
-      PageOverride override,
-      int rotationQuarterTurns,
-      EnhanceMode enhanceMode,
-      List<Point>? cropCorners,
-    })> items,
-  }) {
-    return Isolate.run(() async {
-      final rasters = <Raster>[];
-      final analyses = <int, Analysis>{};
-      final sizes = <PageSize>[];
-      final hasCrops = <bool>[];
-
-      for (var i = 0; i < items.length; i++) {
-        final item = items[i];
-        final rawBytes = await File(item.originalPath).readAsBytes();
-        var decoded = img.decodeImage(rawBytes);
-        if (decoded == null) {
-          throw FormatException('Could not decode page ${i + 1}.');
-        }
-        decoded = img.bakeOrientation(decoded);
-        decoded = _applyQuarterTurns(decoded, item.rotationQuarterTurns);
-        decoded = _capLongEdge(decoded, maxWorkingEdge);
-
-        var raster = _imageToRaster(decoded);
-        final hasCrop = item.cropCorners != null && item.cropCorners!.length == 4;
-        if (hasCrop) {
-          raster = warpQuad(raster, item.cropCorners!, maxEdge: maxWorkingEdge);
-        }
-        hasCrops.add(hasCrop);
-        rasters.add(raster);
-        analyses[i] = analyzePage(raster);
-        sizes.add(PageSize(raster.width.toDouble(), raster.height.toDouble()));
-      }
-
-      final regs = register(analyses, sizes);
-      final results = <ProcessedPageResult>[];
-
-      for (var i = 0; i < items.length; i++) {
-        final item = items[i];
-        final raster = rasters[i];
-        final analysis = analyses[i]!;
-        final restored = _applyEnhanceAndRotate(
-          raster,
-          analysis,
-          item.adjustments,
-          item.override,
-          regs[i],
-          item.enhanceMode,
-          hasCrops[i],
-        );
-
-        final restoredImage = _rasterToImage(restored);
-        final restoredBytes = img.encodeJpg(restoredImage, quality: 92);
-        await File(item.restoredPath).writeAsBytes(restoredBytes, flush: true);
-
-        final thumbImage = _capLongEdge(restoredImage, 480);
-        final thumbBytes = img.encodeJpg(thumbImage, quality: 82);
-        await File(item.thumbnailPath).writeAsBytes(thumbBytes, flush: true);
-
-        results.add(ProcessedPageResult(
-          diagnostics: PageDiagnostics.fromAnalysis(
-            analysis,
-            raster.width,
-            raster.height,
-            enhanceMode: item.enhanceMode,
-            cropApplied: hasCrops[i],
-          ),
-          restoredPath: item.restoredPath,
-          thumbnailPath: item.thumbnailPath,
-        ));
-      }
-
-      return results;
     });
   }
 }

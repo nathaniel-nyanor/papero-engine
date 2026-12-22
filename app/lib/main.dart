@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'package:image_picker/image_picker.dart';
 
-import 'screens/document_screen.dart';
+import 'screens/exports_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
 import 'state/app_state.dart';
@@ -64,31 +63,6 @@ class _MainShell extends StatefulWidget {
 
 class _MainShellState extends State<_MainShell> {
   int _index = 0;
-  final _picker = ImagePicker();
-
-  Future<void> _quickScan() async {
-    try {
-      final photo = await _picker.pickImage(
-        source: ImageSource.camera,
-        imageQuality: 96,
-      );
-      if (photo == null || !mounted) return;
-      final doc = await widget.state.createDocumentFromFiles([photo.path]);
-      if (!mounted) return;
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => DocumentScreen(state: widget.state, docId: doc.id),
-        ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Camera is unavailable here. Use Import in Library.'),
-        ),
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -99,52 +73,47 @@ class _MainShellState extends State<_MainShell> {
         index: _index,
         children: [
           HomeScreen(state: widget.state),
+          ExportsScreen(state: widget.state),
           SettingsScreen(state: widget.state),
         ],
       ),
       bottomNavigationBar: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 6, 24, 12),
+          padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
           child: Container(
-            height: 60,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
+            padding: const EdgeInsets.all(6),
             decoration: BoxDecoration(
               color: c.surface,
-              borderRadius: BorderRadius.circular(24),
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
               children: [
-                _NavItem(
-                  icon: HugeIcons.strokeRoundedFolder01,
-                  label: 'Library',
-                  active: _index == 0,
-                  onTap: () => setState(() => _index = 0),
-                ),
-                GestureDetector(
-                  onTap: _quickScan,
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: c.ink,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Center(
-                      child: HugeIcon(
-                        icon: HugeIcons.strokeRoundedCamera01,
-                        size: 20,
-                        color: c.bg,
-                      ),
-                    ),
+                Expanded(
+                  child: _NavItem(
+                    icon: HugeIcons.strokeRoundedFolder01,
+                    label: 'Library',
+                    active: _index == 0,
+                    onTap: () => setState(() => _index = 0),
                   ),
                 ),
-                _NavItem(
-                  icon: HugeIcons.strokeRoundedSettings02,
-                  label: 'Settings',
-                  active: _index == 1,
-                  onTap: () => setState(() => _index = 1),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _NavItem(
+                    icon: HugeIcons.strokeRoundedPdf02,
+                    label: 'Exports',
+                    active: _index == 1,
+                    onTap: () => setState(() => _index = 1),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: _NavItem(
+                    icon: HugeIcons.strokeRoundedSettings02,
+                    label: 'Settings',
+                    active: _index == 2,
+                    onTap: () => setState(() => _index = 2),
+                  ),
                 ),
               ],
             ),
@@ -171,29 +140,40 @@ class _NavItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PaperoColors.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            HugeIcon(
-              icon: icon,
-              size: 20,
-              color: active ? c.ink : c.inkMuted,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: TextStyle(
-                color: active ? c.ink : c.inkMuted,
-                fontSize: 10.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+    final fg = active ? c.bg : c.inkMuted;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(999),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: active ? c.ink : Colors.transparent,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              HugeIcon(icon: icon, size: 18, color: fg),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: fg,
+                    fontSize: 12.5,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                    letterSpacing: -0.1,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

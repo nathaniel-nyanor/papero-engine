@@ -384,10 +384,37 @@ Sheet? _detect(Raster image, Uint8List luma, double white, bool distant) {
   );
 }
 
+double _centralPaperWhite(Uint8List luma, int w, int h) {
+  final hist = Uint32List(256);
+  var total = 0;
+  final x0 = (w * 0.25).floor();
+  final x1 = (w * 0.75).ceil();
+  final y0 = (h * 0.25).floor();
+  final y1 = (h * 0.75).ceil();
+  for (var y = y0; y < y1; y += 2) {
+    final row = y * w;
+    for (var x = x0; x < x1; x += 2) {
+      hist[luma[row + x]]++;
+      total++;
+    }
+  }
+  if (total == 0) return 0;
+  var rem = total * 0.82;
+  var i = 0;
+  while (i < 255 && (rem -= hist[i]) > 0) {
+    i++;
+  }
+  return i.toDouble();
+}
+
 Sheet? findSheet(Raster image, Uint8List luma, double white,
     [bool digital = false]) {
   if (math.min(image.width, image.height) < 340) return null;
-  final sheet = _detect(image, luma, white, false);
+  final effectiveWhite = math.max(
+    white,
+    _centralPaperWhite(luma, image.width, image.height),
+  );
+  final sheet = _detect(image, luma, effectiveWhite, false);
   if (sheet != null || digital) return sheet;
-  return _detect(image, luma, white, true);
+  return _detect(image, luma, effectiveWhite, true);
 }

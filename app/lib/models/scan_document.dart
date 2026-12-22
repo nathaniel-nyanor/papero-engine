@@ -40,6 +40,7 @@ class PageDiagnostics {
   final bool paperoApplied;
   final EnhanceMode enhanceMode;
   final bool cropApplied;
+  final bool likelySideways;
 
   const PageDiagnostics({
     required this.angle,
@@ -61,6 +62,7 @@ class PageDiagnostics {
     this.paperoApplied = true,
     this.enhanceMode = EnhanceMode.paperoAuto,
     this.cropApplied = false,
+    this.likelySideways = false,
   });
 
   factory PageDiagnostics.fromAnalysis(
@@ -99,6 +101,7 @@ class PageDiagnostics {
       paperoApplied: stock != null,
       enhanceMode: enhanceMode,
       cropApplied: cropApplied,
+      likelySideways: a.likelySideways,
     );
   }
 
@@ -107,10 +110,20 @@ class PageDiagnostics {
     final notes = <String>[];
     if (cropApplied) notes.add('Perspective cropped');
     if (enhanceMode != EnhanceMode.paperoAuto) {
-      notes.add('${enhanceMode.label} scan filter');
+      notes.add('${enhanceMode.label} filter');
+      if (isPhotoCapture && !cropApplied) {
+        notes.add('Perspective corrected');
+      } else if (angle.abs() >= 0.05) {
+        notes.add('Levelled ${angle.abs().toStringAsFixed(1)}°');
+      }
       notes.add('Shadows flattened');
     } else if (!paperoApplied) {
-      notes.add('Auto-detect skipped (no clean edges)');
+      if (angle.abs() >= 0.05) {
+        notes.add('Levelled ${angle.abs().toStringAsFixed(1)}°');
+        notes.add('No paper border found');
+      } else {
+        notes.add('Auto-detect skipped (no clean edges)');
+      }
     } else {
       if (isPhotoCapture) {
         notes.add('Perspective corrected');
@@ -133,8 +146,13 @@ class PageDiagnostics {
 
   /// Plain-language reason why a page may deserve a quick human check.
   String? get reviewReason {
+    if (likelySideways) {
+      return 'This page appears sideways. Rotate 90° so text reads horizontally before exporting.';
+    }
     if (autoSkipped) {
-      return 'Papero Auto skipped this photo because clean page edges were not found (e.g. sideways, folded, or cropped). Try rotating, switching to Color / B&W, or using Crop & Dewarp.';
+      return angle.abs() >= 0.05
+          ? 'Auto levelled this page by ${angle.toStringAsFixed(1)}°, but could not find clean outer edges. Switch to Color / B&W to flatten shadows or Crop & Dewarp.'
+          : 'Papero Auto skipped cleanup because clean page edges were not found. Try rotating, switching to Color / B&W, or using Crop & Dewarp.';
     }
     if (!review || enhanceMode != EnhanceMode.paperoAuto) return null;
     if (angle.abs() > 3) {
@@ -169,6 +187,7 @@ class PageDiagnostics {
         'paperoApplied': paperoApplied,
         'enhanceMode': enhanceMode.index,
         'cropApplied': cropApplied,
+        'likelySideways': likelySideways,
       };
 
   factory PageDiagnostics.fromJson(Map<String, dynamic> json) =>
@@ -194,6 +213,7 @@ class PageDiagnostics {
             ((json['enhanceMode'] as int?) ?? 0)
                 .clamp(0, EnhanceMode.values.length - 1)],
         cropApplied: json['cropApplied'] as bool? ?? false,
+        likelySideways: json['likelySideways'] as bool? ?? false,
       );
 }
 
@@ -210,6 +230,7 @@ class ScanPage {
   final int rotationQuarterTurns;
   final EnhanceMode enhanceMode;
   final List<Point>? cropCorners;
+  final int renderRevision;
 
   const ScanPage({
     required this.id,
@@ -224,6 +245,7 @@ class ScanPage {
     this.rotationQuarterTurns = 0,
     this.enhanceMode = EnhanceMode.enhancedColor,
     this.cropCorners,
+    this.renderRevision = 0,
   });
 
   ScanPage copyWith({
@@ -240,6 +262,7 @@ class ScanPage {
     EnhanceMode? enhanceMode,
     List<Point>? cropCorners,
     bool clearCrop = false,
+    int? renderRevision,
   }) =>
       ScanPage(
         id: id,
@@ -254,18 +277,29 @@ class ScanPage {
         rotationQuarterTurns: rotationQuarterTurns ?? this.rotationQuarterTurns,
         enhanceMode: enhanceMode ?? this.enhanceMode,
         cropCorners: clearCrop ? null : (cropCorners ?? this.cropCorners),
+        renderRevision: renderRevision ?? this.renderRevision,
       );
+
+  bool get needsReview {
+    final d = diagnostics;
+    if (status != PageStatus.ready || d == null) return false;
+    return d.likelySideways ||
+        d.autoSkipped ||
+        (enhanceMode == EnhanceMode.paperoAuto && d.review);
+  }
 
   String get statusLabel => switch (status) {
         PageStatus.queued => 'Queued for processing',
         PageStatus.analyzing => 'Measuring paper & alignment…',
         PageStatus.restoring => 'Enhancing & flattening shadows…',
-        PageStatus.ready => diagnostics?.autoSkipped == true
-            ? 'Auto skipped · Needs review'
-            : (diagnostics?.review == true &&
-                    enhanceMode == EnhanceMode.paperoAuto
-                ? 'Ready · Review recommended'
-                : 'Ready'),
+        PageStatus.ready => diagnostics?.likelySideways == true
+            ? 'Looks sideways · Rotate 90°'
+            : (diagnostics?.autoSkipped == true
+                ? 'Auto skipped · Needs review'
+                : (diagnostics?.review == true &&
+                        enhanceMode == EnhanceMode.paperoAuto
+                    ? 'Ready · Review recommended'
+                    : 'Ready')),
         PageStatus.error => errorMessage ?? 'Processing failed',
       };
 
@@ -280,6 +314,7 @@ class ScanPage {
         'status': status == PageStatus.ready ? 'ready' : 'queued',
         'rotationQuarterTurns': rotationQuarterTurns,
         'enhanceMode': enhanceMode.index,
+        'renderRevision': renderRevision,
         if (cropCorners != null)
           'cropCorners':
               cropCorners!.map((p) => {'x': p.x, 'y': p.y}).toList(),
@@ -308,6 +343,7 @@ class ScanPage {
         enhanceMode: EnhanceMode.values[
             ((json['enhanceMode'] as int?) ?? 1)
                 .clamp(0, EnhanceMode.values.length - 1)],
+        renderRevision: json['renderRevision'] as int? ?? 0,
         cropCorners: (json['cropCorners'] as List<dynamic>?)
             ?.map((e) => Point(
                   ((e as Map<String, dynamic>)['x'] as num).toDouble(),
@@ -336,8 +372,7 @@ class ScanDocument {
     this.matchMargins = true,
   });
 
-  int get reviewCount =>
-      pages.where((p) => p.diagnostics?.review == true).length;
+  int get reviewCount => pages.where((p) => p.needsReview).length;
   int get processingCount => pages
       .where((p) =>
           p.status == PageStatus.queued ||
@@ -383,5 +418,83 @@ class ScanDocument {
             .toList(),
         lastPdfPath: json['lastPdfPath'] as String?,
         matchMargins: json['matchMargins'] as bool? ?? true,
+      );
+}
+
+class PdfExportRecord {
+  final String id;
+  final String documentId;
+  final String documentTitle;
+  final String fileName;
+  final String internalPath;
+  final String savedLocation;
+  final String? publicUri;
+  final int bytes;
+  final int pageCount;
+  final PdfPagePreset pagePreset;
+  final PdfQualityPreset qualityPreset;
+  final DateTime createdAt;
+
+  const PdfExportRecord({
+    required this.id,
+    required this.documentId,
+    required this.documentTitle,
+    required this.fileName,
+    required this.internalPath,
+    required this.savedLocation,
+    this.publicUri,
+    required this.bytes,
+    required this.pageCount,
+    required this.pagePreset,
+    required this.qualityPreset,
+    required this.createdAt,
+  });
+
+  String get presetLabel => switch (pagePreset) {
+        PdfPagePreset.autoMatch => 'Match',
+        PdfPagePreset.a4 => 'A4',
+        PdfPagePreset.letter => 'Letter',
+      };
+
+  String get qualityLabel => switch (qualityPreset) {
+        PdfQualityPreset.compact => 'Compact',
+        PdfQualityPreset.balanced => 'Balanced',
+        PdfQualityPreset.high => 'High',
+      };
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'documentId': documentId,
+        'documentTitle': documentTitle,
+        'fileName': fileName,
+        'internalPath': internalPath,
+        'savedLocation': savedLocation,
+        if (publicUri != null) 'publicUri': publicUri,
+        'bytes': bytes,
+        'pageCount': pageCount,
+        'pagePreset': pagePreset.index,
+        'qualityPreset': qualityPreset.index,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory PdfExportRecord.fromJson(Map<String, dynamic> json) =>
+      PdfExportRecord(
+        id: json['id'] as String,
+        documentId: json['documentId'] as String,
+        documentTitle: json['documentTitle'] as String? ?? 'Scan',
+        fileName: json['fileName'] as String? ?? 'papero_scan.pdf',
+        internalPath: json['internalPath'] as String,
+        savedLocation: json['savedLocation'] as String? ??
+            (json['internalPath'] as String),
+        publicUri: json['publicUri'] as String?,
+        bytes: json['bytes'] as int? ?? 0,
+        pageCount: json['pageCount'] as int? ?? 0,
+        pagePreset: PdfPagePreset.values[
+            ((json['pagePreset'] as int?) ?? 0)
+                .clamp(0, PdfPagePreset.values.length - 1)],
+        qualityPreset: PdfQualityPreset.values[
+            ((json['qualityPreset'] as int?) ?? 1)
+                .clamp(0, PdfQualityPreset.values.length - 1)],
+        createdAt: DateTime.parse(json['createdAt'] as String),
       );
 }

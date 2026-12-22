@@ -160,7 +160,8 @@ _AxisResult? _axis(
   );
 }
 
-double _angleOf(Uint8List lightness, int w, int h, Bounds frame) {
+({double angle, bool likelySideways}) _angleOf(
+    Uint8List lightness, int w, int h, Bounds frame) {
   final region = Bounds(
     top: math.max(0.034, frame.top + 0.016),
     bottom: math.min(0.966, frame.bottom - 0.016),
@@ -169,6 +170,9 @@ double _angleOf(Uint8List lightness, int w, int h, Bounds frame) {
   );
   final horizontal = _axis(lightness, w, h, false, region);
   final vertical = _axis(lightness, w, h, true, region);
+  final likelySideways = vertical != null &&
+      vertical.confidence > 1.55 &&
+      (horizontal == null || vertical.confidence > horizontal.confidence * 1.42);
   if (horizontal != null &&
       vertical != null &&
       (horizontal.angle - vertical.angle).abs() < 0.24 &&
@@ -176,7 +180,7 @@ double _angleOf(Uint8List lightness, int w, int h, Bounds frame) {
       vertical.distinct > 1.08 &&
       horizontal.gain > 1.025 &&
       horizontal.confidence < 1.2) {
-    return round2(horizontal.angle);
+    return (angle: round2(horizontal.angle), likelySideways: likelySideways);
   }
   var chosen = horizontal;
   if (vertical != null &&
@@ -190,12 +194,12 @@ double _angleOf(Uint8List lightness, int w, int h, Bounds frame) {
   if (chosen == null ||
       chosen.gain < 1.009 ||
       (chosen.confidence < 1.15 && chosen.distinct < 1.055)) {
-    return 0;
+    return (angle: 0.0, likelySideways: likelySideways);
   }
   if (chosen.angle.abs() > 1.2 &&
       chosen.confidence < 1.22 &&
       chosen.distinct < 1.1) {
-    return 0;
+    return (angle: 0.0, likelySideways: likelySideways);
   }
   if (chosen.angle.abs() > 2 && chosen.distinct < 1.42) {
     final range = region.bottom - region.top;
@@ -221,9 +225,11 @@ double _angleOf(Uint8List lightness, int w, int h, Bounds frame) {
         conflict++;
       }
     }
-    if (agreement < 2 || conflict > 0) return 0;
+    if (agreement < 2 || conflict > 0) {
+      return (angle: 0.0, likelySideways: likelySideways);
+    }
   }
-  return round2(chosen.angle);
+  return (angle: round2(chosen.angle), likelySideways: likelySideways);
 }
 
 ({Uint8List ink, Uint8List lightness}) _findInk(
@@ -551,6 +557,119 @@ void _protectMargins(Uint8List luma, int w, int h, Paper stock, Bounds print) {
   }
 }
 
+/// Flattens uneven lighting and crease shadows in a grayscale luma plane so
+/// text-row projection crosses the edge threshold cleanly even in dim shadows.
+Uint8List normalizeIlluminationLuma(Uint8List luma, int w, int h) {
+  const targetEdge = 128;
+  final scale = math.min(1.0, targetEdge / math.max(w, h));
+  final gw = math.max(8, (w * scale).round());
+  final gh = math.max(8, (h * scale).round());
+  final grid = Float32List(gw * gh);
+  final xRatio = w / gw;
+  final yRatio = h / gh;
+
+  for (var gy = 0; gy < gh; gy++) {
+    final y0 = (gy * yRatio).floor();
+    final y1 = math.min(h, ((gy + 1) * yRatio).ceil());
+    for (var gx = 0; gx < gw; gx++) {
+      final x0 = (gx * xRatio).floor();
+      final x1 = math.min(w, ((gx + 1) * xRatio).ceil());
+      var maxV = 0;
+      final stepY = math.max(1, (y1 - y0) ~/ 4);
+      final stepX = math.max(1, (x1 - x0) ~/ 4);
+      for (var y = y0; y < y1; y += stepY) {
+        final row = y * w;
+        for (var x = x0; x < x1; x += stepX) {
+          final v = luma[row + x];
+          if (v > maxV) maxV = v;
+        }
+      }
+      grid[gy * gw + gx] = maxV.toDouble();
+    }
+  }
+
+  // Dilate by radius 2
+  const dilR = 2;
+  final dilH = Float32List(gw * gh);
+  for (var y = 0; y < gh; y++) {
+    final row = y * gw;
+    for (var x = 0; x < gw; x++) {
+      var m = 0.0;
+      final x0 = math.max(0, x - dilR);
+      final x1 = math.min(gw - 1, x + dilR);
+      for (var i = x0; i <= x1; i++) {
+        final v = grid[row + i];
+        if (v > m) m = v;
+      }
+      dilH[row + x] = m;
+    }
+  }
+  final dilated = Float32List(gw * gh);
+  for (var y = 0; y < gh; y++) {
+    final y0 = math.max(0, y - dilR);
+    final y1 = math.min(gh - 1, y + dilR);
+    for (var x = 0; x < gw; x++) {
+      var m = 0.0;
+      for (var j = y0; j <= y1; j++) {
+        final v = dilH[j * gw + x];
+        if (v > m) m = v;
+      }
+      dilated[y * gw + x] = m;
+    }
+  }
+
+  // Box blur by radius 3
+  const blurR = 3;
+  final blurH = Float32List(gw * gh);
+  for (var y = 0; y < gh; y++) {
+    final row = y * gw;
+    for (var x = 0; x < gw; x++) {
+      final x0 = math.max(0, x - blurR);
+      final x1 = math.min(gw - 1, x + blurR);
+      var sum = 0.0;
+      for (var i = x0; i <= x1; i++) {
+        sum += dilated[row + i];
+      }
+      blurH[row + x] = sum / (x1 - x0 + 1);
+    }
+  }
+  final bgField = Float32List(gw * gh);
+  for (var y = 0; y < gh; y++) {
+    final y0 = math.max(0, y - blurR);
+    final y1 = math.min(gh - 1, y + blurR);
+    final count = y1 - y0 + 1;
+    for (var x = 0; x < gw; x++) {
+      var sum = 0.0;
+      for (var j = y0; j <= y1; j++) {
+        sum += blurH[j * gw + x];
+      }
+      bgField[y * gw + x] = sum / count;
+    }
+  }
+
+  final out = Uint8List(w * h);
+  final sx = (gw - 1) / math.max(1, w - 1);
+  final sy = (gh - 1) / math.max(1, h - 1);
+  for (var y = 0; y < h; y++) {
+    final fy = y * sy;
+    final y0 = fy.floor().clamp(0, gh - 2);
+    final ty = fy - y0;
+    final r0 = y0 * gw;
+    final r1 = (y0 + 1) * gw;
+    final outRow = y * w;
+    for (var x = 0; x < w; x++) {
+      final fx = x * sx;
+      final x0 = fx.floor().clamp(0, gw - 2);
+      final tx = fx - x0;
+      final top = bgField[r0 + x0] + tx * (bgField[r0 + x0 + 1] - bgField[r0 + x0]);
+      final bot = bgField[r1 + x0] + tx * (bgField[r1 + x0 + 1] - bgField[r1 + x0]);
+      final bg = math.max(32.0, top + ty * (bot - top));
+      out[outRow + x] = ((255.0 * luma[outRow + x]) / bg).round().clamp(0, 255);
+    }
+  }
+  return out;
+}
+
 Analysis measure(Raster raster) {
   final w = raster.width;
   final h = raster.height;
@@ -572,7 +691,12 @@ Analysis measure(Raster raster) {
 
   if (w < 150 || h < 150) return untouched();
   final white = light(color[0], color[1], color[2]);
-  final sheet = findSheet(raster, luma, white, digital && (white > 240 || grain < 0.18));
+  final sheet = findSheet(
+    raster,
+    luma,
+    white,
+    digital && (white > 240 || grain < 0.18),
+  );
   if (sheet != null) {
     final captured = Analysis(
       angle: sheet.angle,
@@ -618,39 +742,48 @@ Analysis measure(Raster raster) {
       );
     }
   }
-  if (digital && w > h) return untouched();
-  final stock = describePaper(raster, luma, color, grain);
 
   Analysis levelOnly() {
-    final minC = math.min(color[0], math.min(color[1], color[2]));
-    final maxC = math.max(color[0], math.max(color[1], color[2]));
-    if (light(color[0], color[1], color[2]) < 162 || maxC - minC > 72) {
-      return untouched();
-    }
-    final text = _axis(
-      luma,
+    final normLuma = normalizeIlluminationLuma(luma, w, h);
+    final region = Bounds(left: 0.05, right: 0.95, top: 0.05, bottom: 0.95);
+    final horizontal = _axis(normLuma, w, h, false, region);
+    final vertical = _axis(normLuma, w, h, true, region);
+    final likelySideways = vertical != null &&
+        vertical.confidence > 1.55 &&
+        (horizontal == null ||
+            vertical.confidence > horizontal.confidence * 1.42);
+    final angleInfo = _angleOf(
+      normLuma,
       w,
       h,
-      false,
-      Bounds(left: 0.08, right: 0.92, top: 0.08, bottom: 0.92),
+      Bounds(left: 0, right: 1, top: 0, bottom: 1),
     );
-    if (text == null ||
-        text.confidence < 1.75 ||
-        text.distinct < 1.3 ||
-        text.gain < 1.04) {
-      return untouched();
-    }
+    final detectedAngle = angleInfo.angle;
+    final sideways = likelySideways || angleInfo.likelySideways;
+    final fallbackInk = inkProfile(
+      raster,
+      color,
+      Bounds(left: 0.06, top: 0.06, right: 0.94, bottom: 0.94),
+    );
     return Analysis(
-      angle: round2(text.angle),
+      angle: detectedAngle,
       shift: 0,
       unrotatedShift: 0,
-      review: true,
+      review: detectedAngle == 0 || sideways,
       paper: color,
       stock: null,
+      ink: fallbackInk,
+      likelySideways: sideways,
       aspect: w / h,
     );
   }
 
+  if (digital && grain < 0.06 && w > h) {
+    final leveled = levelOnly();
+    if (leveled.angle == 0 && !leveled.likelySideways) return leveled;
+  }
+
+  final stock = describePaper(raster, luma, color, grain);
   if (stock == null) return levelOnly();
   final found = _findInk(raster, luma, stock);
   final ink = found.ink;
@@ -667,11 +800,14 @@ Analysis measure(Raster raster) {
       review: true,
       paper: color,
       stock: hasFrame ? stock : null,
+      ink: inkProfile(raster, stock.color, frame),
       aspect: w / h,
     );
   }
 
-  var angle = _angleOf(lightness, w, h, frame);
+  final angleInfo = _angleOf(lightness, w, h, frame);
+  var angle = angleInfo.angle;
+  final likelySideways = angleInfo.likelySideways;
   final lim = _limits(ink, lightness, w, h, angle, amount);
   var print = lim.print;
   var box = lim.box;
@@ -718,12 +854,14 @@ Analysis measure(Raster raster) {
       (shift - origin).abs() > 15 ||
       (unrotatedShift - origin).abs() > 15) {
     return Analysis(
-      angle: 0,
+      angle: clipped ? 0 : angle,
       shift: 0,
       unrotatedShift: 0,
       review: true,
-      paper: color,
+      paper: stock.color,
       stock: hasFrame ? stock : null,
+      ink: inkProfile(raster, stock.color, frame),
+      likelySideways: likelySideways,
       aspect: w / h,
     );
   }
@@ -732,6 +870,7 @@ Analysis measure(Raster raster) {
     shift: clipped ? unrotatedShift : shift,
     unrotatedShift: unrotatedShift,
     review: clipped ||
+        likelySideways ||
         (shift - origin).abs() > 12 ||
         angle.abs() > 3 ||
         print.left < 0.006 ||
@@ -743,6 +882,7 @@ Analysis measure(Raster raster) {
     box: box,
     ruled: ruled,
     corners: clipped ? null : corners,
+    likelySideways: likelySideways,
     aspect: w / h,
   );
 }

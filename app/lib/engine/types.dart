@@ -82,12 +82,14 @@ class Tone {
   final double contrast;
   final double deyellow;
   final double sharpen;
+  final double brightness;
   final bool showThrough;
 
   const Tone({
     this.contrast = 0,
     this.deyellow = 0,
     this.sharpen = 20,
+    this.brightness = 0,
     this.showThrough = true,
   });
 }
@@ -162,6 +164,7 @@ class Analysis {
   final Capture? capture;
   final Corners? corners;
   final double aspect;
+  final bool likelySideways;
 
   const Analysis({
     required this.angle,
@@ -177,6 +180,7 @@ class Analysis {
     this.capture,
     this.corners,
     required this.aspect,
+    this.likelySideways = false,
   });
 }
 
@@ -197,6 +201,7 @@ class Adjustments extends Tone {
     super.sharpen = 20,
     super.contrast = 0,
     super.deyellow = 0,
+    super.brightness = 0,
   });
 
   Adjustments copyWith({
@@ -209,6 +214,7 @@ class Adjustments extends Tone {
     double? sharpen,
     double? contrast,
     double? deyellow,
+    double? brightness,
   }) =>
       Adjustments(
         straighten: straighten ?? this.straighten,
@@ -220,6 +226,7 @@ class Adjustments extends Tone {
         sharpen: sharpen ?? this.sharpen,
         contrast: contrast ?? this.contrast,
         deyellow: deyellow ?? this.deyellow,
+        brightness: brightness ?? this.brightness,
       );
 
   Map<String, dynamic> toJson() => {
@@ -232,6 +239,7 @@ class Adjustments extends Tone {
         'sharpen': sharpen,
         'contrast': contrast,
         'deyellow': deyellow,
+        'brightness': brightness,
       };
 
   factory Adjustments.fromJson(Map<String, dynamic> json) => Adjustments(
@@ -244,6 +252,7 @@ class Adjustments extends Tone {
         sharpen: (json['sharpen'] as num?)?.toDouble() ?? 20,
         contrast: (json['contrast'] as num?)?.toDouble() ?? 0,
         deyellow: (json['deyellow'] as num?)?.toDouble() ?? 0,
+        brightness: (json['brightness'] as num?)?.toDouble() ?? 0,
       );
 }
 

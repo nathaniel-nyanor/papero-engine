@@ -67,6 +67,65 @@ Ink inkProfile(Raster raster, RGB paper, Bounds frame) {
   );
 }
 
+/// Edge-thresholded unsharp mask that crisps ink strokes without amplifying
+/// flat paper grain. Works on any raster with min(w, h) >= 64.
+void applySharpen(Raster raster, double sharpen, {RGB? paper}) {
+  final w = raster.width;
+  final h = raster.height;
+  final sharpness = clamp01(sharpen / 100);
+  if (sharpness <= 0 || math.min(w, h) < 64) return;
+  final data = raster.data;
+  final red = paper?[0] ?? 255;
+  final green = paper?[1] ?? 255;
+  final blue = paper?[2] ?? 255;
+  final white = math.max(1.0, light(red, green, blue));
+  final radius = math.max(1, (math.max(w, h) / 1550).round());
+  final luma = Uint8List(w * h);
+  for (var i = 0; i < luma.length; i++) {
+    final idx = i * 4;
+    luma[i] = light(data[idx], data[idx + 1], data[idx + 2]).round();
+  }
+  final dy = radius * w;
+  for (var y = radius; y < h - radius; y++) {
+    for (var x = radius; x < w - radius; x++) {
+      final p = y * w + x;
+      final i = p * 4;
+      final v = luma[p];
+      final rel = v / white;
+      if (rel >= 0.985) continue;
+      final r = data[i].toDouble();
+      final g = data[i + 1].toDouble();
+      final b = data[i + 2].toDouble();
+      final diff = math.max(
+        (r - g - (red - green) * rel).abs(),
+        (g - b - (green - blue) * rel).abs(),
+      );
+      final chroma = clamp01((diff - 14) / 36);
+      final nearby = 2 *
+              (luma[p - radius] +
+                  luma[p + radius] +
+                  luma[p - dy] +
+                  luma[p + dy]) +
+          luma[p - dy - radius] +
+          luma[p - dy + radius] +
+          luma[p + dy - radius] +
+          luma[p + dy + radius];
+      final detail = (12 * v - nearby) / 16;
+      final edge = clamp01((detail.abs() - 3.5) / 9) * clamp01((1 - rel) * 6);
+      final offset = math.max(-52.0, math.min(27.0, detail)) *
+          edge *
+          sharpness *
+          1.42 *
+          (1 - 0.7 * chroma);
+      if (offset != 0) {
+        data[i] = (r + offset).round();
+        data[i + 1] = (g + offset).round();
+        data[i + 2] = (b + offset).round();
+      }
+    }
+  }
+}
+
 void finishScan(Raster raster, RGB paper, Ink? ink, Tone options) {
   final w = raster.width;
   final h = raster.height;
@@ -76,20 +135,30 @@ void finishScan(Raster raster, RGB paper, Ink? ink, Tone options) {
   final blue = paper[2];
   final white = math.max(1.0, light(red, green, blue));
   final strength = clamp01(options.contrast / 100);
-  final sharpness = ink != null ? clamp01(options.sharpen / 100) : 0.0;
+  final sharpness = clamp01(options.sharpen / 100);
   final bleed = options.showThrough && ink != null ? ink.bleed : 0.0;
+  final bNorm = (options.brightness / 100).clamp(-0.5, 0.5);
 
   final brightest = math.max(red, math.max(green, blue));
-  final cast = ink != null
-      ? brightest - math.min(red, math.min(green, blue))
-      : math.min(red, green) - blue;
-  final neutral = clamp01(options.deyellow / 100) * clamp01(cast / 5);
-  if (strength == 0 && neutral == 0 && bleed == 0 && sharpness == 0) return;
+  final minCh = math.min(red, math.min(green, blue));
+  final cast = brightest - minCh;
+  final deyellowAmt = clamp01(options.deyellow / 100);
+  final neutral = deyellowAmt * clamp01(cast / 2.0);
+  final whiten = deyellowAmt * math.max(0.0, 252.0 - brightest) * 0.85;
+  if (strength == 0 &&
+      neutral == 0 &&
+      whiten == 0 &&
+      bleed == 0 &&
+      sharpness == 0 &&
+      bNorm == 0) {
+    return;
+  }
 
   final floor = (ink?.black ?? 0) * 0.79;
   final gain = Float32List(256);
   final lift = Float32List(256);
   final balance = Float32List(256);
+  final whitenLift = Float32List(256);
   for (var v = 0; v < 256; v++) {
     final x = clamp01((v - floor) / math.max(1.0, white - floor));
     final s = clamp01((x - 0.085) / 0.86);
@@ -100,14 +169,18 @@ void finishScan(Raster raster, RGB paper, Ink? ink, Tone options) {
     lift[v] = math.max(0.0, delta) + strength * t * (255 - brightest) * 0.92;
     final rel = clamp01(v / white);
     balance[v] = neutral * rel * clamp01((rel - 0.07) / 0.38);
+    whitenLift[v] = whiten * rel * clamp01((rel - 0.35) / 0.45);
   }
+
+  final bGain = 1.0 + bNorm * 0.35;
+  final bShift = bNorm * 42.0;
 
   final addR = brightest - red;
   final addG = brightest - green;
   final addB = brightest - blue;
   final radius = math.max(1, (math.max(w, h) / 1550).round());
   final luma =
-      sharpness > 0 && math.max(w, h) > 500 ? Uint8List(w * h) : null;
+      sharpness > 0 && math.min(w, h) >= 64 ? Uint8List(w * h) : null;
   if (luma != null) {
     for (var i = 0; i < luma.length; i++) {
       final idx = i * 4;
@@ -145,9 +218,11 @@ void finishScan(Raster raster, RGB paper, Ink? ink, Tone options) {
       }
       final vc = v.clamp(0, 255);
       final chroma = clamp01((diff - 14) / 36);
-      final neutralize = balance[vc] * (1 - chroma);
+      final protect = 1 - chroma;
+      final neutralize = balance[vc] * protect;
       final k = gain[vc] + (1 - gain[vc]) * chroma * 0.74;
-      var offset = lift[vc] * (1 - 0.86 * chroma);
+      var offset =
+          lift[vc] * (1 - 0.86 * chroma) + whitenLift[vc] * protect;
       if (luma != null &&
           rel < 0.985 &&
           x >= radius &&
@@ -172,9 +247,17 @@ void finishScan(Raster raster, RGB paper, Ink? ink, Tone options) {
             1.42 *
             (1 - 0.7 * chroma);
       }
-      data[i] = ((r + neutralize * addR) * k + offset).round();
-      data[i + 1] = ((g + neutralize * addG) * k + offset).round();
-      data[i + 2] = ((b + neutralize * addB) * k + offset).round();
+      var outR = (r + neutralize * addR) * k + offset;
+      var outG = (g + neutralize * addG) * k + offset;
+      var outB = (b + neutralize * addB) * k + offset;
+      if (bNorm != 0) {
+        outR = outR * bGain + bShift;
+        outG = outG * bGain + bShift;
+        outB = outB * bGain + bShift;
+      }
+      data[i] = outR.round();
+      data[i + 1] = outG.round();
+      data[i + 2] = outB.round();
     }
   }
 }

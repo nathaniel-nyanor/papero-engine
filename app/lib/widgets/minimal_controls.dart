@@ -9,6 +9,7 @@ class MinimalPrimaryButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool loading;
   final bool secondary;
+  final bool compact;
 
   const MinimalPrimaryButton({
     super.key,
@@ -17,6 +18,7 @@ class MinimalPrimaryButton extends StatelessWidget {
     required this.onPressed,
     this.loading = false,
     this.secondary = false,
+    this.compact = false,
   });
 
   @override
@@ -31,33 +33,101 @@ class MinimalPrimaryButton extends StatelessWidget {
       opacity: disabled ? 0.45 : 1,
       child: Material(
         color: bg,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(999),
         child: InkWell(
           onTap: disabled ? null : onPressed,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(999),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 14 : 20,
+              vertical: compact ? 9 : 14,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (loading)
                   SizedBox(
-                    width: 16,
-                    height: 16,
+                    width: compact ? 13 : 16,
+                    height: compact ? 13 : 16,
                     child: CircularProgressIndicator(
                       strokeWidth: 1.8,
                       color: fg,
                     ),
                   )
                 else if (icon != null)
-                  HugeIcon(icon: icon!, size: 18, color: fg),
-                if (loading || icon != null) const SizedBox(width: 8),
+                  HugeIcon(icon: icon!, size: compact ? 15 : 18, color: fg),
+                if (loading || icon != null) SizedBox(width: compact ? 6 : 8),
+                Flexible(
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: compact ? 12.5 : 14,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.1,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full-rounded interactive pill chip for toolbars, page switchers, and quick actions.
+class MinimalPillChip extends StatelessWidget {
+  final String label;
+  final List<List<dynamic>>? icon;
+  final bool selected;
+  final VoidCallback? onTap;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+
+  const MinimalPillChip({
+    super.key,
+    required this.label,
+    this.icon,
+    this.selected = false,
+    this.onTap,
+    this.backgroundColor,
+    this.foregroundColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PaperoColors.of(context);
+    final bg = backgroundColor ?? (selected ? c.ink : c.surface);
+    final fg = foregroundColor ?? (selected ? c.bg : c.ink);
+    final disabled = onTap == null;
+
+    return AnimatedOpacity(
+      duration: const Duration(milliseconds: 140),
+      opacity: disabled ? 0.45 : 1,
+      child: Material(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[
+                  HugeIcon(icon: icon!, size: 15, color: fg),
+                  const SizedBox(width: 5),
+                ],
                 Text(
                   label,
                   style: TextStyle(
                     color: fg,
-                    fontSize: 14,
+                    fontSize: 12.5,
                     fontWeight: FontWeight.w600,
                     letterSpacing: -0.1,
                   ),
@@ -92,10 +162,10 @@ class MinimalToggleRow extends StatelessWidget {
     final c = PaperoColors.of(context);
     return Material(
       color: c.surface,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(18),
       child: InkWell(
         onTap: () => onChanged(!value),
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           child: Row(
@@ -126,8 +196,8 @@ class MinimalToggleRow extends StatelessWidget {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
                 curve: Curves.easeOutCubic,
-                width: 42,
-                height: 24,
+                width: 44,
+                height: 26,
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   color: value ? c.ink : c.surfaceHigh,
@@ -139,8 +209,8 @@ class MinimalToggleRow extends StatelessWidget {
                   alignment:
                       value ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
-                    width: 18,
-                    height: 18,
+                    width: 20,
+                    height: 20,
                     decoration: BoxDecoration(
                       color: value ? c.bg : c.inkMuted,
                       shape: BoxShape.circle,
@@ -187,7 +257,7 @@ class MinimalSliderRow extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,7 +332,7 @@ class MinimalSegmented<T> extends StatelessWidget {
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: c.surface,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Row(
         children: [
@@ -277,7 +347,7 @@ class MinimalSegmented<T> extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 9),
                   decoration: BoxDecoration(
                     color: item.$1 == selected ? c.ink : Colors.transparent,
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Center(
                     child: Text(

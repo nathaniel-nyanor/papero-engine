@@ -12,14 +12,18 @@ import '../services/processing_service.dart';
 class AppState extends ChangeNotifier {
   final DocumentStore _store = DocumentStore();
   List<ScanDocument> _documents = [];
+  List<PdfExportRecord> _exports = [];
   bool _loading = true;
   ThemeMode _themeMode = ThemeMode.light;
   Adjustments _defaultOptions = defaultAdjustments;
   PdfPagePreset _defaultPdfPreset = PdfPagePreset.autoMatch;
   PdfQualityPreset _defaultQualityPreset = PdfQualityPreset.balanced;
   int _storageBytes = 0;
+  int _idSeq = 0;
+  final Map<String, int> _pageJobToken = {};
 
   List<ScanDocument> get documents => List.unmodifiable(_documents);
+  List<PdfExportRecord> get exports => List.unmodifiable(_exports);
   bool get loading => _loading;
   ThemeMode get themeMode => _themeMode;
   Adjustments get defaultOptions => _defaultOptions;
@@ -27,14 +31,20 @@ class AppState extends ChangeNotifier {
   PdfQualityPreset get defaultQualityPreset => _defaultQualityPreset;
   int get storageBytes => _storageBytes;
 
+  List<PdfExportRecord> exportsForDocument(String docId) =>
+      _exports.where((e) => e.documentId == docId).toList();
+
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
-    final modeIndex = prefs.getInt('theme_mode') ?? 1; // Default minimal Light
-    _themeMode = ThemeMode.values[modeIndex.clamp(0, ThemeMode.values.length - 1)];
-    _defaultPdfPreset = PdfPagePreset
-        .values[(prefs.getInt('pdf_preset') ?? 0).clamp(0, PdfPagePreset.values.length - 1)];
+    final modeIndex = prefs.getInt('theme_mode') ?? 1;
+    _themeMode =
+        ThemeMode.values[modeIndex.clamp(0, ThemeMode.values.length - 1)];
+    _defaultPdfPreset = PdfPagePreset.values[
+        (prefs.getInt('pdf_preset') ?? 0)
+            .clamp(0, PdfPagePreset.values.length - 1)];
     _defaultQualityPreset = PdfQualityPreset.values[
-        (prefs.getInt('pdf_quality') ?? 1).clamp(0, PdfQualityPreset.values.length - 1)];
+        (prefs.getInt('pdf_quality') ?? 1)
+            .clamp(0, PdfQualityPreset.values.length - 1)];
     _defaultOptions = Adjustments(
       straighten: prefs.getBool('opt_straighten') ?? true,
       center: prefs.getBool('opt_center') ?? true,
@@ -45,9 +55,11 @@ class AppState extends ChangeNotifier {
       sharpen: prefs.getDouble('opt_sharpen') ?? 20,
       contrast: prefs.getDouble('opt_contrast') ?? 0,
       deyellow: prefs.getDouble('opt_deyellow') ?? 0,
+      brightness: prefs.getDouble('opt_brightness') ?? 0,
     );
 
     _documents = await _store.loadDocuments();
+    _exports = await _store.loadExports();
     _storageBytes = await _store.storageBytes();
     _loading = false;
     notifyListeners();
@@ -73,6 +85,7 @@ class AppState extends ChangeNotifier {
     await prefs.setDouble('opt_sharpen', options.sharpen);
     await prefs.setDouble('opt_contrast', options.contrast);
     await prefs.setDouble('opt_deyellow', options.deyellow);
+    await prefs.setDouble('opt_brightness', options.brightness);
   }
 
   Future<void> setDefaultPdfPreset(PdfPagePreset preset) async {
@@ -96,7 +109,7 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  String _newId() => DateTime.now().microsecondsSinceEpoch.toString();
+  String _newId() => '${DateTime.now().microsecondsSinceEpoch}_${++_idSeq}';
 
   String _suggestedTitle() {
     final now = DateTime.now();
@@ -104,6 +117,13 @@ class AppState extends ChangeNotifier {
     final day = now.day.toString().padLeft(2, '0');
     final count = _documents.length + 1;
     return 'Scan $count · $month/$day';
+  }
+
+  Future<void> _evictImage(String? path) async {
+    if (path == null || path.isEmpty) return;
+    try {
+      await FileImage(File(path)).evict();
+    } catch (_) {}
   }
 
   Future<ScanDocument> createDocumentFromFiles(
@@ -114,16 +134,20 @@ class AppState extends ChangeNotifier {
     final now = DateTime.now();
     final pages = <ScanPage>[];
     for (var i = 0; i < filePaths.length; i++) {
-      final pageId = '${docId}_p$i';
-      final copied = await _store.copyPageFile(docId, pageId, filePaths[i]);
-      pages.add(
-        ScanPage(
-          id: pageId,
-          originalPath: copied,
-          adjustments: _defaultOptions,
-          status: PageStatus.queued,
-        ),
-      );
+      try {
+        final pageId = '${docId}_p${_newId()}';
+        final copied = await _store.copyPageFile(docId, pageId, filePaths[i]);
+        pages.add(
+          ScanPage(
+            id: pageId,
+            originalPath: copied,
+            adjustments: _defaultOptions,
+            status: PageStatus.queued,
+          ),
+        );
+      } catch (_) {
+        // Skip unreadable source files without failing the rest of the batch.
+      }
     }
     final doc = ScanDocument(
       id: docId,
@@ -134,7 +158,6 @@ class AppState extends ChangeNotifier {
     );
     _documents = [doc, ..._documents];
     await _persist();
-    // Kick off offline processing in background isolates.
     _processDocumentPages(docId);
     return doc;
   }
@@ -148,7 +171,7 @@ class AppState extends ChangeNotifier {
     ];
     final pages = <ScanPage>[];
     for (var i = 0; i < samples.length; i++) {
-      final pageId = '${docId}_s$i';
+      final pageId = '${docId}_s${_newId()}';
       final copied = await _store.copyAssetFile(docId, pageId, samples[i]);
       pages.add(
         ScanPage(
@@ -173,30 +196,59 @@ class AppState extends ChangeNotifier {
     return doc;
   }
 
-  Future<void> addPagesToDocument(String docId, List<String> filePaths) async {
-    final doc = findDocument(docId);
-    if (doc == null || filePaths.isEmpty) return;
+  /// Appends one or more image files to [docId] safely without clobbering
+  /// concurrent processing state on existing pages. Returns the newly added
+  /// page IDs so callers can navigate to them if desired.
+  Future<List<String>> addPagesToDocument(
+    String docId,
+    List<String> filePaths,
+  ) async {
+    if (findDocument(docId) == null || filePaths.isEmpty) return const [];
     final newPages = <ScanPage>[];
-    for (var i = 0; i < filePaths.length; i++) {
-      final pageId = '${_newId()}_$i';
-      final copied = await _store.copyPageFile(docId, pageId, filePaths[i]);
-      newPages.add(
-        ScanPage(
-          id: pageId,
-          originalPath: copied,
-          adjustments: _defaultOptions,
-          status: PageStatus.queued,
-        ),
-      );
+    for (final srcPath in filePaths) {
+      try {
+        final pageId = '${docId}_p${_newId()}';
+        final copied = await _store.copyPageFile(docId, pageId, srcPath);
+        newPages.add(
+          ScanPage(
+            id: pageId,
+            originalPath: copied,
+            adjustments: _defaultOptions,
+            status: PageStatus.queued,
+          ),
+        );
+      } catch (_) {
+        // Ignore individual unreadable paths so valid selections still import.
+      }
     }
+    if (newPages.isEmpty) return const [];
+
+    // Re-fetch latest document state AFTER async file copies to prevent stale overwrites.
+    final latestDoc = findDocument(docId);
+    if (latestDoc == null) return const [];
+
     _replaceDocument(
-      doc.copyWith(
-        pages: [...doc.pages, ...newPages],
+      latestDoc.copyWith(
+        pages: [...latestDoc.pages, ...newPages],
         updatedAt: DateTime.now(),
       ),
     );
     await _persist();
-    await _processDocumentPages(docId);
+
+    final newIds = newPages.map((p) => p.id).toList();
+    if (latestDoc.matchMargins &&
+        latestDoc.pages.length + newPages.length > 1) {
+      _processDocumentPages(docId);
+    } else {
+      _processSelectedPages(docId, newIds);
+    }
+    return newIds;
+  }
+
+  Future<void> _processSelectedPages(String docId, List<String> pageIds) async {
+    for (final pageId in pageIds) {
+      await _processSinglePage(docId, pageId);
+    }
   }
 
   Future<void> renameDocument(String docId, String newTitle) async {
@@ -209,6 +261,14 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> deleteDocument(String docId) async {
+    final doc = findDocument(docId);
+    if (doc != null) {
+      for (final p in doc.pages) {
+        _pageJobToken[p.id] = (_pageJobToken[p.id] ?? 0) + 1;
+        await _evictImage(p.restoredPath);
+        await _evictImage(p.thumbnailPath);
+      }
+    }
     _documents = _documents.where((d) => d.id != docId).toList();
     await _store.deleteDocumentFiles(docId);
     await _persist();
@@ -238,8 +298,10 @@ class AppState extends ChangeNotifier {
     final doc = findDocument(docId);
     if (doc == null) return;
     final pages = List<ScanPage>.from(doc.pages);
+    if (oldIndex < 0 || oldIndex >= pages.length) return;
+    final target = newIndex.clamp(0, pages.length - 1);
     final moved = pages.removeAt(oldIndex);
-    pages.insert(newIndex, moved);
+    pages.insert(target, moved);
     _replaceDocument(doc.copyWith(pages: pages, updatedAt: DateTime.now()));
     await _persist();
   }
@@ -247,8 +309,15 @@ class AppState extends ChangeNotifier {
   Future<void> deletePage(String docId, String pageId) async {
     final doc = findDocument(docId);
     if (doc == null) return;
+    final removed = doc.pages.where((p) => p.id == pageId).firstOrNull;
+    _pageJobToken[pageId] = (_pageJobToken[pageId] ?? 0) + 1;
     final pages = doc.pages.where((p) => p.id != pageId).toList();
     _replaceDocument(doc.copyWith(pages: pages, updatedAt: DateTime.now()));
+    if (removed != null) {
+      await _evictImage(removed.restoredPath);
+      await _evictImage(removed.thumbnailPath);
+    }
+    await _store.deletePageFiles(docId, pageId);
     await _persist();
   }
 
@@ -297,6 +366,26 @@ class AppState extends ChangeNotifier {
     await _processSinglePage(docId, pageId);
   }
 
+  Future<void> applySettingsToAllPages(
+    String docId, {
+    required Adjustments adjustments,
+    required EnhanceMode enhanceMode,
+  }) async {
+    final doc = findDocument(docId);
+    if (doc == null) return;
+    final pages = doc.pages
+        .map((p) => p.copyWith(
+              adjustments: adjustments,
+              enhanceMode: enhanceMode,
+              status: PageStatus.restoring,
+              clearError: true,
+            ))
+        .toList();
+    _replaceDocument(doc.copyWith(pages: pages, updatedAt: DateTime.now()));
+    await _persist();
+    await _processDocumentPages(docId);
+  }
+
   Future<void> reprocessDocument(String docId) async {
     final doc = findDocument(docId);
     if (doc == null) return;
@@ -308,7 +397,7 @@ class AppState extends ChangeNotifier {
     await _processDocumentPages(docId);
   }
 
-  Future<({String path, int bytes})> exportPdf(
+  Future<PdfExportRecord> exportPdf(
     String docId,
     PdfExportOptions options,
   ) async {
@@ -316,20 +405,86 @@ class AppState extends ChangeNotifier {
     if (doc == null) {
       throw StateError('Document not found.');
     }
+    final exportId = _newId();
     final dir = await _store.pdfDir();
     final result = await PdfService.buildPdf(
+      exportId: exportId,
       document: doc,
       outputDir: dir,
       options: options,
     );
-    _replaceDocument(
-      doc.copyWith(lastPdfPath: result.path, updatedAt: DateTime.now()),
+    final record = PdfExportRecord(
+      id: exportId,
+      documentId: doc.id,
+      documentTitle: doc.title,
+      fileName: result.fileName,
+      internalPath: result.internalPath,
+      savedLocation: result.savedLocation,
+      publicUri: result.publicUri,
+      bytes: result.bytes,
+      pageCount: result.pageCount,
+      pagePreset: options.pagePreset,
+      qualityPreset: options.qualityPreset,
+      createdAt: DateTime.now(),
     );
-    await _persist();
-    return result;
+    _exports = [record, ..._exports];
+    _replaceDocument(
+      doc.copyWith(
+        lastPdfPath: result.internalPath,
+        updatedAt: DateTime.now(),
+      ),
+    );
+    await _persistAll();
+    return record;
+  }
+
+  Future<String?> saveExportToDownloadsAgain(String exportId) async {
+    final record = _exports.where((e) => e.id == exportId).firstOrNull;
+    if (record == null) return null;
+    final file = File(record.internalPath);
+    if (!await file.exists()) return null;
+    final bytes = await file.readAsBytes();
+    final saved = await PdfService.saveBytesToDownloads(bytes, record.fileName);
+    if (saved == null) return null;
+    _exports = [
+      for (final e in _exports)
+        if (e.id == exportId)
+          PdfExportRecord(
+            id: e.id,
+            documentId: e.documentId,
+            documentTitle: e.documentTitle,
+            fileName: e.fileName,
+            internalPath: e.internalPath,
+            savedLocation: saved.displayPath,
+            publicUri: saved.uri,
+            bytes: e.bytes,
+            pageCount: e.pageCount,
+            pagePreset: e.pagePreset,
+            qualityPreset: e.qualityPreset,
+            createdAt: e.createdAt,
+          )
+        else
+          e,
+    ];
+    await _persistExports();
+    return saved.displayPath;
+  }
+
+  Future<void> deleteExport(String exportId) async {
+    final record = _exports.where((e) => e.id == exportId).firstOrNull;
+    if (record == null) return;
+    _exports = _exports.where((e) => e.id != exportId).toList();
+    await _store.deleteExportRecordFiles(record);
+    await _persistExports();
   }
 
   Future<void> clearCache() async {
+    for (final doc in _documents) {
+      for (final p in doc.pages) {
+        await _evictImage(p.restoredPath);
+        await _evictImage(p.thumbnailPath);
+      }
+    }
     await _store.clearGeneratedCache(_documents);
     _documents = _documents
         .map((d) => d.copyWith(
@@ -344,11 +499,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Memory-safe two-stage batch processing:
+  /// 1. Measure pages one at a time so only a single full raster sits in RAM.
+  /// 2. Compute multi-page `register(analyses, sizes)` across lightweight metadata.
+  /// 3. Render pages one at a time, streaming each ready page straight to UI.
   Future<void> _processDocumentPages(String docId) async {
     final doc = findDocument(docId);
     if (doc == null || doc.pages.isEmpty) return;
 
-    // Mark pages as analyzing so implicit state is immediately clear.
+    final pageIds = doc.pages.map((p) => p.id).toList();
     _replaceDocument(
       doc.copyWith(
         pages: doc.pages
@@ -358,71 +517,59 @@ class AppState extends ChangeNotifier {
     );
     notifyListeners();
 
+    Map<int, Registration> regs = const {};
     if (doc.matchMargins && doc.pages.length > 1) {
-      try {
-        final items = <({
-          String originalPath,
-          String restoredPath,
-          String thumbnailPath,
-          Adjustments adjustments,
-          PageOverride override,
-          int rotationQuarterTurns,
-          EnhanceMode enhanceMode,
-          List<Point>? cropCorners,
-        })>[];
-        for (final page in doc.pages) {
-          final out = await _store.outputPaths(doc.id, page.id);
-          items.add((
-            originalPath: page.originalPath,
-            restoredPath: out.restoredPath,
-            thumbnailPath: out.thumbnailPath,
-            adjustments: page.adjustments,
-            override: page.override,
-            rotationQuarterTurns: page.rotationQuarterTurns,
-            enhanceMode: page.enhanceMode,
-            cropCorners: page.cropCorners,
-          ));
-        }
-        final results = await ProcessingService.processBatch(items: items);
+      final analyses = <int, Analysis>{};
+      final sizes = <PageSize>[];
+      for (var i = 0; i < pageIds.length; i++) {
         final current = findDocument(docId);
-        if (current == null) return;
-        final updated = <ScanPage>[];
-        for (var i = 0; i < current.pages.length; i++) {
-          final p = current.pages[i];
-          if (i < results.length) {
-            final r = results[i];
-            updated.add(p.copyWith(
-              restoredPath: r.restoredPath,
-              thumbnailPath: r.thumbnailPath,
-              diagnostics: r.diagnostics,
-              status: PageStatus.ready,
-              clearError: true,
-            ));
-          } else {
-            updated.add(p);
-          }
+        final page = current?.pages.where((p) => p.id == pageIds[i]).firstOrNull;
+        if (page == null) continue;
+        try {
+          final measured = await ProcessingService.measurePageFile(
+            originalPath: page.originalPath,
+            rotationQuarterTurns: page.rotationQuarterTurns,
+            cropCorners: page.cropCorners,
+          );
+          analyses[i] = measured.analysis;
+          sizes.add(measured.size);
+        } catch (_) {
+          // Individual decode error handled during render stage.
+          sizes.add(const PageSize(1000, 1400));
         }
-        _replaceDocument(current.copyWith(pages: updated, updatedAt: DateTime.now()));
-        await _persist();
-        return;
-      } catch (_) {
-        // Fall through to individual page processing so one bad image never blocks the rest.
+      }
+      if (analyses.isNotEmpty) {
+        regs = register(analyses, sizes);
       }
     }
 
-    for (final page in doc.pages) {
-      await _processSinglePage(docId, page.id);
+    for (var i = 0; i < pageIds.length; i++) {
+      await _processSinglePage(
+        docId,
+        pageIds[i],
+        registration: regs[i],
+      );
     }
   }
 
-  Future<void> _processSinglePage(String docId, String pageId) async {
+  Future<void> _processSinglePage(
+    String docId,
+    String pageId, {
+    Registration? registration,
+  }) async {
     final doc = findDocument(docId);
     if (doc == null) return;
     final page = doc.pages.where((p) => p.id == pageId).firstOrNull;
     if (page == null) return;
 
+    final token = (_pageJobToken[pageId] ?? 0) + 1;
+    _pageJobToken[pageId] = token;
+    final oldRestored = page.restoredPath;
+    final oldThumb = page.thumbnailPath;
+    final nextRev = page.renderRevision + 1;
+
     try {
-      final out = await _store.outputPaths(docId, pageId);
+      final out = await _store.outputPaths(docId, pageId, nextRev);
       final result = await ProcessingService.processPage(
         originalPath: page.originalPath,
         restoredPath: out.restoredPath,
@@ -432,7 +579,21 @@ class AppState extends ChangeNotifier {
         rotationQuarterTurns: page.rotationQuarterTurns,
         enhanceMode: page.enhanceMode,
         cropCorners: page.cropCorners,
+        registration: registration,
       );
+
+      // Discard stale result if a newer adjustment job started while this ran.
+      if (_pageJobToken[pageId] != token) {
+        try {
+          await File(out.restoredPath).delete();
+          await File(out.thumbnailPath).delete();
+        } catch (_) {}
+        return;
+      }
+
+      await _evictImage(oldRestored);
+      await _evictImage(oldThumb);
+
       final current = findDocument(docId);
       if (current == null) return;
       final pages = current.pages.map((p) {
@@ -441,13 +602,22 @@ class AppState extends ChangeNotifier {
           restoredPath: result.restoredPath,
           thumbnailPath: result.thumbnailPath,
           diagnostics: result.diagnostics,
+          renderRevision: nextRev,
           status: PageStatus.ready,
           clearError: true,
         );
       }).toList();
       _replaceDocument(current.copyWith(pages: pages, updatedAt: DateTime.now()));
       await _persist();
+
+      await _store.cleanupOldPageOutputs(
+        docId,
+        pageId,
+        keepRestored: result.restoredPath,
+        keepThumb: result.thumbnailPath,
+      );
     } catch (e) {
+      if (_pageJobToken[pageId] != token) return;
       final current = findDocument(docId);
       if (current == null) return;
       final pages = current.pages.map((p) {
@@ -471,6 +641,19 @@ class AppState extends ChangeNotifier {
 
   Future<void> _persist() async {
     await _store.saveDocuments(_documents);
+    _storageBytes = await _store.storageBytes();
+    notifyListeners();
+  }
+
+  Future<void> _persistExports() async {
+    await _store.saveExports(_exports);
+    _storageBytes = await _store.storageBytes();
+    notifyListeners();
+  }
+
+  Future<void> _persistAll() async {
+    await _store.saveDocuments(_documents);
+    await _store.saveExports(_exports);
     _storageBytes = await _store.storageBytes();
     notifyListeners();
   }

@@ -37,6 +37,11 @@ class DocumentStore {
     return File('${base.path}/index.json');
   }
 
+  Future<File> _exportsFile() async {
+    final base = await root;
+    return File('${base.path}/exports.json');
+  }
+
   Future<List<ScanDocument>> loadDocuments() async {
     final file = await _indexFile();
     if (!await file.exists()) return [];
@@ -59,6 +64,38 @@ class DocumentStore {
     await file.writeAsString(encoded, flush: true);
   }
 
+  Future<List<PdfExportRecord>> loadExports() async {
+    final file = await _exportsFile();
+    if (!await file.exists()) return [];
+    try {
+      final raw = await file.readAsString();
+      final list = jsonDecode(raw) as List<dynamic>;
+      final records = list
+          .map((e) => PdfExportRecord.fromJson(e as Map<String, dynamic>))
+          .where((r) => File(r.internalPath).existsSync())
+          .toList();
+      records.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return records;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> saveExports(List<PdfExportRecord> exports) async {
+    final file = await _exportsFile();
+    final encoded = jsonEncode(exports.map((e) => e.toJson()).toList());
+    await file.writeAsString(encoded, flush: true);
+  }
+
+  Future<void> deleteExportRecordFiles(PdfExportRecord record) async {
+    final file = File(record.internalPath);
+    if (await file.exists()) {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+  }
+
   Future<String> copyPageFile(
       String docId, String pageId, String sourcePath) async {
     final dir = await documentDir(docId);
@@ -79,12 +116,51 @@ class DocumentStore {
   }
 
   Future<({String restoredPath, String thumbnailPath})> outputPaths(
-      String docId, String pageId) async {
+    String docId,
+    String pageId,
+    int revision,
+  ) async {
     final dir = await documentDir(docId);
     return (
-      restoredPath: '${dir.path}/${pageId}_restored.jpg',
-      thumbnailPath: '${dir.path}/${pageId}_thumb.jpg',
+      restoredPath: '${dir.path}/${pageId}_restored_v$revision.jpg',
+      thumbnailPath: '${dir.path}/${pageId}_thumb_v$revision.jpg',
     );
+  }
+
+  Future<void> cleanupOldPageOutputs(
+    String docId,
+    String pageId, {
+    required String keepRestored,
+    required String keepThumb,
+  }) async {
+    final dir = await documentDir(docId);
+    if (!await dir.exists()) return;
+    final restoredPrefix = '${pageId}_restored';
+    final thumbPrefix = '${pageId}_thumb';
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if ((name.startsWith(restoredPrefix) || name.startsWith(thumbPrefix)) &&
+          entity.path != keepRestored &&
+          entity.path != keepThumb) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<void> deletePageFiles(String docId, String pageId) async {
+    final dir = await documentDir(docId);
+    if (!await dir.exists()) return;
+    final prefix = '${pageId}_';
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.uri.pathSegments.last.startsWith(prefix)) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> deleteDocumentFiles(String docId) async {
@@ -115,10 +191,13 @@ class DocumentStore {
       final dir = await documentDir(doc.id);
       if (!await dir.exists()) continue;
       await for (final entity in dir.list()) {
-        if (entity is File &&
-            (entity.path.endsWith('_restored.jpg') ||
-                entity.path.endsWith('_thumb.jpg'))) {
-          await entity.delete();
+        if (entity is File) {
+          final name = entity.uri.pathSegments.last;
+          if (name.contains('_restored') || name.contains('_thumb')) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
         }
       }
     }

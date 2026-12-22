@@ -302,7 +302,7 @@ bool reliableSurround(Raster image, Uint8List luma, List<Point> pts) {
   final s2 = side(2);
   final s3 = side(3);
   final unit = math.min(math.min(s0, s1), math.min(s2, s3));
-  if (s0 * s1 > w * h * 0.55 ||
+  if (s0 * s1 > w * h * 0.90 ||
       unit < math.min(w, h) * 0.195 ||
       s0 / s2 > 1.75 ||
       s2 / s0 > 1.75 ||

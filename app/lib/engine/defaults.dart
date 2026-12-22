@@ -10,4 +10,5 @@ const Adjustments defaultAdjustments = Adjustments(
   sharpen: 20,
   contrast: 0,
   deyellow: 0,
+  brightness: 0,
 );

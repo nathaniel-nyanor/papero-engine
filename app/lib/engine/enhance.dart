@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'defaults.dart';
+import 'restoration.dart';
 import 'tone.dart';
 import 'types.dart';
 
@@ -67,7 +69,6 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
     outH = math.max(16, (outH * s).round());
   }
 
-  // Unit square -> quadrilateral projective matrix
   final ex = tr.x - br.x;
   final ey = tr.y - br.y;
   final fx = bl.x - br.x;
@@ -124,9 +125,16 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
 
 /// Estimates a smooth local paper illumination field (RGB) using a
 /// morphological max filter (to erase dark ink) followed by separable box blurs.
-({int gw, int gh, Float32List r, Float32List g, Float32List b}) _estimateBackground(
-  Raster src,
-) {
+({
+  int gw,
+  int gh,
+  Float32List r,
+  Float32List g,
+  Float32List b,
+  double pr,
+  double pg,
+  double pb,
+}) _estimateBackground(Raster src) {
   final w = src.width;
   final h = src.height;
   final data = src.data;
@@ -139,10 +147,11 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   final gGrid = Float32List(gw * gh);
   final bGrid = Float32List(gw * gh);
 
-  // Use the bright 85th-percentile-like maximum per cell to ignore text ink
-  // while tracking local crease/lighting shadows tightly.
   final xRatio = w / gw;
   final yRatio = h / gh;
+  final lumHist = Uint32List(256);
+  var histTotal = 0;
+
   for (var gy = 0; gy < gh; gy++) {
     final y0 = (gy * yRatio).floor();
     final y1 = math.min(h, ((gy + 1) * yRatio).ceil());
@@ -153,7 +162,6 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
       var br = 240.0;
       var bg = 240.0;
       var bb = 240.0;
-      // Sample evenly inside cell
       final stepY = math.max(1, (y1 - y0) ~/ 4);
       final stepX = math.max(1, (x1 - x0) ~/ 4);
       for (var y = y0; y < y1; y += stepY) {
@@ -163,6 +171,8 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
           final g = data[i + 1].toDouble();
           final b = data[i + 2].toDouble();
           final l = light(r, g, b);
+          lumHist[l.round().clamp(0, 255)]++;
+          histTotal++;
           if (l > bestL) {
             bestL = l;
             br = r;
@@ -178,8 +188,30 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
     }
   }
 
-  // Dilate (local max) over a small window so bold lines/logos/table headers
-  // never darken the estimated paper surface.
+  // Global 90th-percentile paper color so turning off local shadow flattening
+  // preserves natural room lighting while still anchoring tone curves.
+  var rem = histTotal * 0.90;
+  var p90 = 0;
+  while (p90 < 255 && (rem -= lumHist[p90]) > 0) {
+    p90++;
+  }
+  var prSum = 0.0;
+  var pgSum = 0.0;
+  var pbSum = 0.0;
+  var pCount = 0;
+  for (var i = 0; i < rGrid.length; i++) {
+    final l = light(rGrid[i], gGrid[i], bGrid[i]);
+    if ((l - p90).abs() <= 16) {
+      prSum += rGrid[i];
+      pgSum += gGrid[i];
+      pbSum += bGrid[i];
+      pCount++;
+    }
+  }
+  final pr = pCount > 0 ? prSum / pCount : p90.toDouble();
+  final pg = pCount > 0 ? pgSum / pCount : p90.toDouble();
+  final pb = pCount > 0 ? pbSum / pCount : p90.toDouble();
+
   final dilR = math.max(2, (math.min(gw, gh) * 0.04).round());
   Float32List dilate(Float32List input) {
     final horiz = Float32List(gw * gh);
@@ -246,17 +278,54 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   final bgR = boxBlur(dilate(rGrid), blurR);
   final bgG = boxBlur(dilate(gGrid), blurR);
   final bgB = boxBlur(dilate(bGrid), blurR);
-  return (gw: gw, gh: gh, r: bgR, g: bgG, b: bgB);
+  return (gw: gw, gh: gh, r: bgR, g: bgG, b: bgB, pr: pr, pg: pg, pb: pb);
 }
 
-/// Applies real phone-document enhancement (shadow/crease flattening +
-/// contrast/threshold shaping) in pure Dart.
+/// Samples median RGB along the inner border ring of a raster to seamlessly fill
+/// corner triangles exposed during affine rotation.
+RGB sampleBorderPaperColor(Raster raster) {
+  final w = raster.width;
+  final h = raster.height;
+  final data = raster.data;
+  final rs = <int>[];
+  final gs = <int>[];
+  final bs = <int>[];
+  final stepX = math.max(1, w ~/ 40);
+  final stepY = math.max(1, h ~/ 40);
+  void addPx(int x, int y) {
+    final i = (y * w + x) * 4;
+    rs.add(data[i]);
+    gs.add(data[i + 1]);
+    bs.add(data[i + 2]);
+  }
+
+  for (var x = 0; x < w; x += stepX) {
+    addPx(x, math.min(h - 1, 2));
+    addPx(x, math.max(0, h - 3));
+  }
+  for (var y = 0; y < h; y += stepY) {
+    addPx(math.min(w - 1, 2), y);
+    addPx(math.max(0, w - 3), y);
+  }
+  if (rs.isEmpty) return const [255, 255, 255];
+  rs.sort();
+  gs.sort();
+  bs.sort();
+  final mid = rs.length >> 1;
+  return [rs[mid], gs[mid], bs[mid]];
+}
+
+/// Applies real phone-document enhancement with decoupled shadow flattening,
+/// white-balance/deyellow control, brightness, contrast, and sharpening.
 Raster enhanceDocument(
   Raster source, {
   required EnhanceMode mode,
+  bool clean = true,
   double strength = 100,
   double contrast = 0,
   double deyellow = 0,
+  double brightness = 0,
+  double sharpen = 20,
 }) {
   if (mode == EnhanceMode.paperoAuto) return source;
   final w = source.width;
@@ -264,9 +333,19 @@ Raster enhanceDocument(
   final src = source.data;
   final out = Uint8ClampedList(w * h * 4);
   final bg = _estimateBackground(source);
-  final mix = clamp01(strength / 100);
+
+  final flattenMix = clean ? clamp01(strength / 100) : 0.0;
   final cBoost = clamp01(contrast / 100);
-  final warmCool = clamp01(deyellow / 100);
+  final deyellowAmt = clamp01(deyellow / 100);
+  final bNorm = (brightness / 100).clamp(-0.5, 0.5);
+
+  final pMax = math.max(40.0, math.max(bg.pr, math.max(bg.pg, bg.pb)));
+  // At deyellow=0, Color preserves the paper's natural warmth while flattening
+  // uneven lighting. At deyellow=100, full per-channel white balance plus
+  // cool-paper neutralization produces crisp neutral white paper.
+  final wbMix = mode == EnhanceMode.enhancedColor
+      ? deyellowAmt
+      : clamp01(0.35 * flattenMix + 0.65 * deyellowAmt);
 
   final sx = (bg.gw - 1) / math.max(1, w - 1);
   final sy = (bg.gh - 1) / math.max(1, h - 1);
@@ -298,24 +377,54 @@ Raster enhanceDocument(
       final br = sampleField(bg.r);
       final bgc = sampleField(bg.g);
       final bb = sampleField(bg.b);
+      final bgMax = math.max(40.0, math.max(br, math.max(bgc, bb)));
+
+      // Decoupled scalar illumination divisor anchored to brightest paper
+      // channel so natural warm paper tint survives at deyellow=0.
+      final illum = pMax + flattenMix * (bgMax - pMax);
+      final wbR = bg.pr + flattenMix * (br - bg.pr);
+      final wbG = bg.pg + flattenMix * (bgc - bg.pg);
+      final wbB = bg.pb + flattenMix * (bb - bg.pb);
+
+      final divR = math.max(40.0, illum + wbMix * (wbR - illum));
+      final divG = math.max(40.0, illum + wbMix * (wbG - illum));
+      final divB = math.max(40.0, illum + wbMix * (wbB - illum));
 
       final p = (y * w + x) * 4;
       final sr = src[p].toDouble();
       final sg = src[p + 1].toDouble();
       final sb = src[p + 2].toDouble();
 
-      // Divide out uneven illumination & crease shadows
-      var nr = (sr / br).clamp(0.0, 1.3);
-      var ng = (sg / bgc).clamp(0.0, 1.3);
-      var nb = (sb / bb).clamp(0.0, 1.3);
+      var nr = (sr / divR).clamp(0.0, 1.35);
+      var ng = (sg / divG).clamp(0.0, 1.35);
+      var nb = (sb / divB).clamp(0.0, 1.35);
 
-      // Gentle neutrality option to cool warm casts even in color mode
-      final lum = light(nr, ng, nb);
-      if (warmCool > 0) {
-        final neutralMix = warmCool * clamp01((lum - 0.55) / 0.35);
-        nr = nr + (lum - nr) * neutralMix;
-        ng = ng + (lum - ng) * neutralMix;
-        nb = nb + (lum - nb) * neutralMix;
+      // Apply brightness exposure/offset consistently across all modes
+      if (bNorm != 0) {
+        final bGain = 1.0 + bNorm * 0.35;
+        final bShift = bNorm * 0.22;
+        nr = (nr * bGain + bShift).clamp(0.0, 1.35);
+        ng = (ng * bGain + bShift).clamp(0.0, 1.35);
+        nb = (nb * bGain + bShift).clamp(0.0, 1.35);
+      }
+
+      var lum = light(nr, ng, nb);
+
+      // Explicit warm-yellow neutralization on low-chroma paper pixels so
+      // sliding Deyellow 0 -> 100 yields unmistakable warm -> neutral white.
+      if (deyellowAmt > 0 && mode == EnhanceMode.enhancedColor) {
+        final spread = math.max((nr - ng).abs(), (ng - nb).abs());
+        final lowChroma = clamp01((0.36 - spread) / 0.24);
+        final coolBoost =
+            deyellowAmt * lowChroma * clamp01((lum - 0.32) / 0.42);
+        nr = nr + (lum - nr) * coolBoost;
+        ng = ng + (lum - ng) * coolBoost;
+        nb = nb + (lum - nb) * coolBoost;
+        final whiten = coolBoost * math.max(0.0, 1.0 - lum) * 0.45;
+        nr = (nr + whiten).clamp(0.0, 1.35);
+        ng = (ng + whiten).clamp(0.0, 1.35);
+        nb = (nb + whiten).clamp(0.0, 1.35);
+        lum = light(nr, ng, nb);
       }
 
       double er;
@@ -324,37 +433,39 @@ Raster enhanceDocument(
 
       switch (mode) {
         case EnhanceMode.enhancedColor:
-          // Push near-paper pixels cleanly to white while keeping ink/stamps vivid.
-          double shape(double v) {
-            final blackPt = 0.08 + 0.14 * cBoost;
-            final whitePt = 0.90 - 0.08 * cBoost;
-            final t = clamp01((v - blackPt) / math.max(0.05, whitePt - blackPt));
+          // Shape proportionally by the brightest channel so natural paper
+          // warmth and colored stamp/ink hues are preserved accurately.
+          final maxCh = math.max(nr, math.max(ng, nb));
+          if (maxCh < 0.001) {
+            er = eg = eb = 0;
+          } else {
+            final blackPt = 0.08 + 0.16 * cBoost;
+            final whitePt = 0.94 - 0.12 * cBoost;
+            final t =
+                clamp01((maxCh - blackPt) / math.max(0.05, whitePt - blackPt));
             final s = t * t * (3 - 2 * t);
-            return 0.25 * t + 0.75 * s;
+            final target = 0.25 * t + 0.75 * s;
+            final scale = (target / maxCh) * 255.0;
+            er = nr * scale;
+            eg = ng * scale;
+            eb = nb * scale;
           }
-
-          er = shape(nr) * 255;
-          eg = shape(ng) * 255;
-          eb = shape(nb) * 255;
           break;
 
         case EnhanceMode.grayscale:
-          final blackPt = 0.12 + 0.16 * cBoost;
-          final whitePt = 0.88 - 0.08 * cBoost;
+          final blackPt = 0.12 + 0.18 * cBoost;
+          final whitePt = 0.90 - 0.10 * cBoost;
           final t = clamp01((lum - blackPt) / math.max(0.05, whitePt - blackPt));
           final gVal = (0.18 * t + 0.82 * (t * t * (3 - 2 * t))) * 255;
           er = eg = eb = gVal;
           break;
 
         case EnhanceMode.blackAndWhite:
-          // Crisp adaptive document binarization with anti-aliased edges
-          // so letters stay razor sharp instead of jagged.
-          final threshold = 0.76 - 0.14 * cBoost;
-          const knee = 0.13;
+          final threshold = 0.76 - 0.16 * cBoost;
+          const knee = 0.12;
           final t = clamp01((lum - (threshold - knee)) / (2 * knee));
           final crisp = t * t * (3 - 2 * t);
-          // Also slightly darken ink below threshold
-          final ink = lum < threshold - knee ? lum * 0.3 : crisp;
+          final ink = lum < threshold - knee ? lum * 0.28 : crisp;
           final gVal = (ink * 255).clamp(0.0, 255.0);
           er = eg = eb = gVal;
           break;
@@ -366,12 +477,109 @@ Raster enhanceDocument(
           break;
       }
 
-      out[p] = (sr + mix * (er - sr)).round();
-      out[p + 1] = (sg + mix * (eg - sg)).round();
-      out[p + 2] = (sb + mix * (eb - sb)).round();
+      out[p] = er.round();
+      out[p + 1] = eg.round();
+      out[p + 2] = eb.round();
       out[p + 3] = 255;
     }
   }
 
-  return Raster(width: w, height: h, data: out);
+  final result = Raster(width: w, height: h, data: out);
+  if (sharpen > 0) {
+    applySharpen(result, sharpen);
+  }
+  return result;
+}
+
+/// Unified pure-Dart scan pipeline shared by all modes (`Auto`, `Color`, `B&W`,
+/// `Gray`) so auto-straightening, perspective correction, centering, margin
+/// matching, illumination flattening, and tone adjustments always work together.
+Raster runEnginePipeline({
+  required Raster source,
+  required Analysis analysis,
+  Adjustments adjustments = defaultAdjustments,
+  PageOverride override = const PageOverride(),
+  Registration? registration,
+  EnhanceMode enhanceMode = EnhanceMode.enhancedColor,
+  bool manualCropApplied = false,
+}) {
+  if (enhanceMode == EnhanceMode.paperoAuto) {
+    final effectiveAnalysis = manualCropApplied
+        ? Analysis(
+            angle: analysis.angle,
+            shift: analysis.shift,
+            unrotatedShift: analysis.unrotatedShift,
+            review: analysis.review,
+            paper: analysis.paper,
+            stock: analysis.stock,
+            ink: analysis.ink,
+            print: analysis.print,
+            box: null,
+            ruled: analysis.ruled,
+            capture: null,
+            corners: null,
+            aspect: analysis.aspect,
+            likelySideways: analysis.likelySideways,
+          )
+        : analysis;
+    return restore(
+      source,
+      effectiveAnalysis,
+      adjustments,
+      override,
+      manualCropApplied ? null : registration,
+    );
+  }
+
+  final canProject = !manualCropApplied &&
+      analysis.box != null &&
+      analysis.corners != null &&
+      adjustments.straighten;
+
+  if (canProject) {
+    final projected = rectifyGeometry(
+      source,
+      analysis,
+      options: adjustments,
+      override: override,
+      registration: registration,
+      allowPerspective: true,
+    );
+    return enhanceDocument(
+      projected,
+      mode: enhanceMode,
+      clean: adjustments.clean,
+      strength: adjustments.strength,
+      contrast: adjustments.contrast,
+      deyellow: adjustments.deyellow,
+      brightness: adjustments.brightness,
+      sharpen: adjustments.sharpen,
+    );
+  }
+
+  // Enhance first on unrotated pixels so corner triangles created by affine
+  // rotation never pollute background estimation.
+  final enhanced = enhanceDocument(
+    source,
+    mode: enhanceMode,
+    clean: adjustments.clean,
+    strength: adjustments.strength,
+    contrast: adjustments.contrast,
+    deyellow: adjustments.deyellow,
+    brightness: adjustments.brightness,
+    sharpen: adjustments.sharpen,
+  );
+  final fillRgb = (adjustments.clean && adjustments.strength > 50)
+      ? const [255, 255, 255]
+      : sampleBorderPaperColor(enhanced);
+
+  return rectifyGeometry(
+    enhanced,
+    analysis,
+    options: adjustments,
+    override: override,
+    registration: manualCropApplied ? null : registration,
+    fillPaperRgb: fillRgb,
+    allowPerspective: false,
+  );
 }

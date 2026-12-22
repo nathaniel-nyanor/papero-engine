@@ -33,15 +33,26 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  Future<void> _captureFromCamera() async {
+  Future<void> _captureFromCamera({String? targetDocId}) async {
     try {
       final photo = await _picker.pickImage(
         source: ImageSource.camera,
         imageQuality: 96,
       );
       if (photo == null || !mounted) return;
-      await _openNewDoc([photo.path]);
-    } catch (e) {
+      if (targetDocId != null) {
+        await widget.state.addPagesToDocument(targetDocId, [photo.path]);
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                DocumentScreen(state: widget.state, docId: targetDocId),
+          ),
+        );
+      } else {
+        await _openNewDoc([photo.path]);
+      }
+    } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -51,16 +62,78 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _importFromGallery() async {
+  Future<void> _importFromGallery({String? targetDocId}) async {
     try {
       final picked = await _picker.pickMultiImage(imageQuality: 96);
       if (picked.isEmpty || !mounted) return;
-      await _openNewDoc(picked.map((x) => x.path).toList());
+      final paths = picked.map((x) => x.path).toList();
+      if (targetDocId != null) {
+        await widget.state.addPagesToDocument(targetDocId, paths);
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                DocumentScreen(state: widget.state, docId: targetDocId),
+          ),
+        );
+      } else {
+        await _openNewDoc(paths);
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not open gallery: $e')),
       );
+    }
+  }
+
+  Future<void> _showAddPagesSheet(ScanDocument doc) async {
+    final c = PaperoColors.of(context);
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Add pages to "${doc.title}"',
+                style: TextStyle(
+                  color: c.ink,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'New scans or photos will be appended as separate pages in this document.',
+                style: TextStyle(color: c.inkSecondary, fontSize: 12.5),
+              ),
+              const SizedBox(height: 16),
+              MinimalPrimaryButton(
+                label: 'Scan with camera',
+                icon: HugeIcons.strokeRoundedCamera01,
+                onPressed: () => Navigator.pop(ctx, 'camera'),
+              ),
+              const SizedBox(height: 10),
+              MinimalPrimaryButton(
+                label: 'Choose multiple photos',
+                icon: HugeIcons.strokeRoundedImageAdd01,
+                secondary: true,
+                onPressed: () => Navigator.pop(ctx, 'gallery'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'camera') {
+      await _captureFromCamera(targetDocId: doc.id);
+    } else if (choice == 'gallery') {
+      await _importFromGallery(targetDocId: doc.id);
     }
   }
 
@@ -191,28 +264,40 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               )
             else ...[
-              // Quick capture bar at top of non-empty library
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        child: MinimalPrimaryButton(
-                          label: 'Scan',
-                          icon: HugeIcons.strokeRoundedCamera01,
-                          loading: _busy,
-                          onPressed: _captureFromCamera,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: MinimalPrimaryButton(
+                              label: 'Scan pages',
+                              icon: HugeIcons.strokeRoundedCamera01,
+                              loading: _busy,
+                              onPressed: _captureFromCamera,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: MinimalPrimaryButton(
+                              label: 'Import photos',
+                              icon: HugeIcons.strokeRoundedImageAdd01,
+                              secondary: true,
+                              loading: _busy,
+                              onPressed: _importFromGallery,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: MinimalPrimaryButton(
-                          label: 'Import',
-                          icon: HugeIcons.strokeRoundedImageAdd01,
-                          secondary: true,
-                          loading: _busy,
-                          onPressed: _importFromGallery,
+                      const SizedBox(height: 8),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          'Select multiple photos to combine them into one multi-page PDF.',
+                          style: TextStyle(color: c.inkMuted, fontSize: 11.8),
                         ),
                       ),
                     ],
@@ -256,8 +341,11 @@ class _HomeScreenState extends State<HomeScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
                       final doc = docs[index];
+                      final exportCount =
+                          widget.state.exportsForDocument(doc.id).length;
                       return _DocumentTile(
                         document: doc,
+                        exportCount: exportCount,
                         onTap: () {
                           Navigator.of(context).push(
                             MaterialPageRoute(
@@ -268,6 +356,7 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           );
                         },
+                        onAddPages: () => _showAddPagesSheet(doc),
                         onDelete: () => _confirmDelete(doc),
                       );
                     },
@@ -368,7 +457,7 @@ class _EmptyLibraryView extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                'Every photo runs locally through the Papero restoration engine to straighten text, soften shadows, match margins, and export crisp PDFs.',
+                'Every photo runs locally through the Papero Dart engine to straighten text, flatten shadows, balance color, and export PDFs right to Downloads/Papero.',
                 style: TextStyle(
                   color: c.inkSecondary,
                   fontSize: 13.5,
@@ -380,7 +469,7 @@ class _EmptyLibraryView extends StatelessWidget {
                 children: [
                   Expanded(
                     child: MinimalPrimaryButton(
-                      label: 'Scan page',
+                      label: 'Scan pages',
                       icon: HugeIcons.strokeRoundedCamera01,
                       loading: busy,
                       onPressed: onScan,
@@ -389,7 +478,7 @@ class _EmptyLibraryView extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: MinimalPrimaryButton(
-                      label: 'Import',
+                      label: 'Import photos',
                       icon: HugeIcons.strokeRoundedImageAdd01,
                       secondary: true,
                       loading: busy,
@@ -398,16 +487,21 @@ class _EmptyLibraryView extends StatelessWidget {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              Text(
+                'Select multiple photos to combine them into one multi-page PDF.',
+                style: TextStyle(color: c.inkMuted, fontSize: 11.8),
+              ),
             ],
           ),
         ),
         const SizedBox(height: 12),
         Material(
           color: c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(18),
+          borderRadius: BorderRadius.circular(20),
           child: InkWell(
             onTap: busy ? null : onTrySamples,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(20),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Row(
@@ -453,7 +547,7 @@ class _EmptyLibraryView extends StatelessWidget {
           icon: HugeIcons.strokeRoundedInformationCircle,
           title: 'How offline processing works',
           message:
-              '1. Paper color and edges are measured.  2. Skew and perspective are levelled.  3. Shadows are softened while keeping ink sharp.',
+              '1. Lighting and skew are measured on-device.  2. Pages are straightened and shadows flattened.  3. Exported PDFs save to Downloads/Papero and appear in Exports.',
         ),
       ],
     );
@@ -462,12 +556,16 @@ class _EmptyLibraryView extends StatelessWidget {
 
 class _DocumentTile extends StatelessWidget {
   final ScanDocument document;
+  final int exportCount;
   final VoidCallback onTap;
+  final VoidCallback onAddPages;
   final VoidCallback onDelete;
 
   const _DocumentTile({
     required this.document,
+    required this.exportCount,
     required this.onTap,
+    required this.onAddPages,
     required this.onDelete,
   });
 
@@ -475,28 +573,30 @@ class _DocumentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PaperoColors.of(context);
     final first = document.pages.isNotEmpty ? document.pages.first : null;
-    final thumbPath = first?.thumbnailPath ?? first?.restoredPath ?? first?.originalPath;
+    final thumbPath =
+        first?.thumbnailPath ?? first?.restoredPath ?? first?.originalPath;
     final hasThumb = thumbPath != null && File(thumbPath).existsSync();
 
     String statusText;
     if (document.pages.isEmpty) {
       statusText = 'Empty document';
     } else if (document.processingCount > 0) {
-      statusText = 'Restoring ${document.processingCount} of ${document.pages.length}…';
+      statusText =
+          'Processing ${document.processingCount} of ${document.pages.length}…';
     } else if (document.reviewCount > 0) {
       statusText =
           '${document.pages.length} ${document.pages.length == 1 ? 'page' : 'pages'} · ${document.reviewCount} to review';
     } else {
       statusText =
-          '${document.pages.length} ${document.pages.length == 1 ? 'page' : 'pages'} · Ready for PDF';
+          '${document.pages.length} ${document.pages.length == 1 ? 'page' : 'pages'} · Ready';
     }
 
     return Material(
       color: c.surface,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         child: Padding(
           padding: const EdgeInsets.all(12),
           child: Row(
@@ -572,22 +672,33 @@ class _DocumentTile extends StatelessWidget {
                             statusText,
                             style: TextStyle(
                               color: c.inkSecondary,
-                              fontSize: 12.5,
+                              fontSize: 12.2,
                             ),
                           ),
                         ),
                       ],
                     ),
-                    if (document.lastPdfPath != null) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        'PDF exported',
-                        style: TextStyle(
-                          color: c.inkMuted,
-                          fontSize: 11.5,
+                    const SizedBox(height: 7),
+                    Row(
+                      children: [
+                        MinimalPillChip(
+                          label: 'Add',
+                          icon: HugeIcons.strokeRoundedAdd01,
+                          backgroundColor: c.surfaceHigh,
+                          onTap: onAddPages,
                         ),
-                      ),
-                    ],
+                        if (exportCount > 0) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            '$exportCount PDF${exportCount == 1 ? '' : 's'}',
+                            style: TextStyle(
+                              color: c.inkMuted,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ],
                 ),
               ),
