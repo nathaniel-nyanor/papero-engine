@@ -72,6 +72,7 @@ ThemeData buildPaperoTheme(Brightness brightness) {
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
+    fontFamily: 'GoogleSans',
     scaffoldBackgroundColor: c.bg,
     colorScheme: ColorScheme(
       brightness: brightness,

@@ -187,39 +187,26 @@ class _DocumentScreenState extends State<DocumentScreen> {
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                   children: [
-                    if (processing > 0)
+                    if (processing > 0) ...[
                       StateBanner(
                         icon: HugeIcons.strokeRoundedSparkles,
                         loading: true,
                         title:
-                            'Processing $processing page${processing == 1 ? '' : 's'} offline…',
-                        message: doc.matchMargins && doc.pages.length > 1
-                            ? 'Analyzing pages one-by-one so recurring layouts share even margins.'
-                            : 'Auto-straightening, flattening shadows, and applying tone.',
-                      )
-                    else if (reviews > 0)
+                            'Processing $processing page${processing == 1 ? '' : 's'}…',
+                      ),
+                      const SizedBox(height: 12),
+                    ] else if (reviews > 0) ...[
                       StateBanner(
                         icon: HugeIcons.strokeRoundedAlertCircle,
-                        title: '$reviews page${reviews == 1 ? '' : 's'} worth checking',
-                        message:
-                            'Tap any flagged page below to compare Before / After, rotate, or adjust corners.',
-                      )
-                    else if (doc.pages.isNotEmpty)
-                      StateBanner(
-                        icon: HugeIcons.strokeRoundedCheckmarkCircle02,
-                        title:
-                            'All ${doc.pages.length} page${doc.pages.length == 1 ? '' : 's'} ready',
-                        message: doc.matchMargins && doc.pages.length > 1
-                            ? 'Tap any page to edit or navigate Prev / Next. Drag rows in List view to reorder.'
-                            : 'Tap any page to inspect Before / After or fine-tune color and tone.',
+                        title: '$reviews page${reviews == 1 ? '' : 's'} to check',
                       ),
-                    const SizedBox(height: 12),
-                    // Prominent top action bar for adding multiple pages right away
+                      const SizedBox(height: 12),
+                    ],
                     Row(
                       children: [
                         Expanded(
                           child: MinimalPrimaryButton(
-                            label: 'Scan page',
+                            label: 'Scan',
                             icon: HugeIcons.strokeRoundedCameraAdd01,
                             secondary: true,
                             compact: true,
@@ -229,7 +216,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: MinimalPrimaryButton(
-                            label: 'Add images',
+                            label: 'Add',
                             icon: HugeIcons.strokeRoundedImageAdd01,
                             secondary: true,
                             compact: true,
@@ -312,9 +299,7 @@ class _DocumentScreenState extends State<DocumentScreen> {
                     if (doc.pages.length > 1) ...[
                       MinimalToggleRow(
                         icon: HugeIcons.strokeRoundedLayers01,
-                        title: 'Match margins across pages',
-                        subtitle:
-                            'Groups pages with similar proportions to align text blocks consistently.',
+                        title: 'Match margins',
                         value: doc.matchMargins,
                         onChanged: (v) =>
                             widget.state.toggleMatchMargins(doc.id, v),
@@ -327,8 +312,6 @@ class _DocumentScreenState extends State<DocumentScreen> {
                         child: StateBanner(
                           icon: HugeIcons.strokeRoundedFile02,
                           title: 'No pages yet',
-                          message:
-                              'Use Scan page or Add images above to add pages to this document.',
                         ),
                       )
                     else if (_gridView)

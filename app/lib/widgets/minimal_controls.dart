@@ -39,7 +39,7 @@ class MinimalPrimaryButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(999),
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: compact ? 14 : 20,
+              horizontal: compact ? 12 : 16,
               vertical: compact ? 9 : 14,
             ),
             child: Row(
@@ -61,6 +61,7 @@ class MinimalPrimaryButton extends StatelessWidget {
                 Flexible(
                   child: Text(
                     label,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: fg,
@@ -144,7 +145,7 @@ class MinimalPillChip extends StatelessWidget {
 class MinimalToggleRow extends StatelessWidget {
   final List<List<dynamic>> icon;
   final String title;
-  final String subtitle;
+  final String? subtitle;
   final bool value;
   final ValueChanged<bool> onChanged;
 
@@ -152,7 +153,7 @@ class MinimalToggleRow extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.subtitle,
+    this.subtitle,
     required this.value,
     required this.onChanged,
   });
@@ -167,7 +168,7 @@ class MinimalToggleRow extends StatelessWidget {
         onTap: () => onChanged(!value),
         borderRadius: BorderRadius.circular(18),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(
             children: [
               HugeIcon(icon: icon, size: 19, color: value ? c.ink : c.inkMuted),
@@ -184,11 +185,13 @@ class MinimalToggleRow extends StatelessWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: TextStyle(color: c.inkSecondary, fontSize: 12),
-                    ),
+                    if (subtitle != null && subtitle!.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(color: c.inkSecondary, fontSize: 12),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -228,7 +231,7 @@ class MinimalToggleRow extends StatelessWidget {
 
 class MinimalSliderRow extends StatelessWidget {
   final String label;
-  final String description;
+  final String? description;
   final double value;
   final double min;
   final double max;
@@ -240,7 +243,7 @@ class MinimalSliderRow extends StatelessWidget {
   const MinimalSliderRow({
     super.key,
     required this.label,
-    required this.description,
+    this.description,
     required this.value,
     required this.min,
     required this.max,
@@ -254,7 +257,7 @@ class MinimalSliderRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PaperoColors.of(context);
     return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
       decoration: BoxDecoration(
         color: c.surface,
         borderRadius: BorderRadius.circular(18),
@@ -283,11 +286,13 @@ class MinimalSliderRow extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            description,
-            style: TextStyle(color: c.inkMuted, fontSize: 12),
-          ),
+          if (description != null && description!.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              description!,
+              style: TextStyle(color: c.inkMuted, fontSize: 12),
+            ),
+          ],
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               activeTrackColor: c.ink,

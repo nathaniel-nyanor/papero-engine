@@ -377,18 +377,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                         _commit(enhanceMode: next);
                       },
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      mode.description,
-                      style: TextStyle(color: c.inkMuted, fontSize: 11.5),
-                    ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     if (diag != null && diag.likelySideways) ...[
                       StateBanner(
                         icon: HugeIcons.strokeRoundedRotateClockwise,
                         title: 'Page looks sideways',
-                        message:
-                            'Text lines appear vertical. Rotating 90° helps auto-straightening and reading.',
                         trailing: MinimalPillChip(
                           label: 'Rotate 90°',
                           selected: true,
@@ -398,16 +391,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                                   .rotatePage(widget.docId, page.id, 1),
                         ),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                     ],
                     if (autoSkipped) ...[
                       StateBanner(
                         icon: HugeIcons.strokeRoundedAlertCircle,
-                        title: 'Auto skipped border cleanup',
-                        message: diag?.reviewReason ??
-                            'No clean flat edges were detected. Tap Color or B&W to flatten shadows, or Crop to drag the 4 corners.',
+                        title: 'Auto skipped cleanup',
+                        message: 'Try Color, B&W, or Crop corners.',
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
@@ -438,28 +430,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                     ] else if (diag != null &&
                         diag.review &&
                         mode == EnhanceMode.paperoAuto &&
                         diag.reviewReason != null) ...[
                       StateBanner(
                         icon: HugeIcons.strokeRoundedAlertCircle,
-                        title: 'Review recommended',
+                        title: 'Check alignment',
                         message: diag.reviewReason!,
                       ),
-                      const SizedBox(height: 12),
-                    ] else if (diag != null) ...[
-                      Text(
-                        diag.summary,
-                        style: TextStyle(color: c.inkSecondary, fontSize: 12.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Drag the ←→ divider to compare · Press and hold to view original.',
-                        style: TextStyle(color: c.inkMuted, fontSize: 11.5),
-                      ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 10),
                     ],
                     MinimalSegmented<_EditorTab>(
                       selected: _tab,
@@ -470,13 +451,11 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       ],
                       onChanged: (t) => setState(() => _tab = t),
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     if (_tab == _EditorTab.clean) ...[
                       MinimalToggleRow(
                         icon: HugeIcons.strokeRoundedCrop,
-                        title: 'Straighten page',
-                        subtitle:
-                            'Automatically levels tilted text lines and corrects detected perspective.',
+                        title: 'Straighten',
                         value: adj.straighten,
                         onChanged: (v) {
                           final next = adj.copyWith(straighten: v);
@@ -487,9 +466,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       const SizedBox(height: 8),
                       MinimalToggleRow(
                         icon: HugeIcons.strokeRoundedTextAlignCenter,
-                        title: 'Center content',
-                        subtitle:
-                            'Balances left and right margins around the main print block.',
+                        title: 'Center',
                         value: adj.center,
                         onChanged: (v) {
                           final next = adj.copyWith(center: v);
@@ -500,12 +477,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       const SizedBox(height: 8),
                       MinimalToggleRow(
                         icon: HugeIcons.strokeRoundedSparkles,
-                        title: mode == EnhanceMode.paperoAuto
-                            ? 'Clean shadows & edges'
-                            : 'Flatten lighting & folds',
-                        subtitle: mode == EnhanceMode.paperoAuto
-                            ? 'Softens uneven lighting, scanner edges, and book-fold shadows.'
-                            : 'Removes shadows, creases, and dim lighting into clean white paper.',
+                        title: 'Clean shadows',
                         value: adj.clean,
                         onChanged: (v) {
                           final next = adj.copyWith(clean: v);
@@ -516,9 +488,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       if (adj.clean) ...[
                         const SizedBox(height: 8),
                         MinimalSliderRow(
-                          label: 'Shadow cleanup strength',
-                          description:
-                              'Controls how strongly uneven lighting is flattened without disabling tone sliders.',
+                          label: 'Strength',
                           value: adj.strength,
                           min: 0,
                           max: 100,
@@ -535,9 +505,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                     ] else if (_tab == _EditorTab.tone) ...[
                       MinimalSliderRow(
                         label: 'Contrast',
-                        description: mode == EnhanceMode.blackAndWhite
-                            ? 'Tightens threshold so faint text pops darker against pure white.'
-                            : 'Deepens ink and brightens paper without losing stamps or color.',
                         value: adj.contrast,
                         min: 0,
                         max: 100,
@@ -553,8 +520,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       const SizedBox(height: 8),
                       MinimalSliderRow(
                         label: 'Brightness',
-                        description:
-                            'Raises or lowers overall exposure cleanly across paper and ink.',
                         value: adj.brightness,
                         min: -50,
                         max: 50,
@@ -572,8 +537,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       const SizedBox(height: 8),
                       MinimalSliderRow(
                         label: 'Deyellow',
-                        description:
-                            'Neutralizes warm aging or yellow/blue phone white balance.',
                         value: adj.deyellow,
                         min: 0,
                         max: 100,
@@ -588,9 +551,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       ),
                       const SizedBox(height: 8),
                       MinimalSliderRow(
-                        label: 'Sharpen ink',
-                        description:
-                            'Crisps letter edges while leaving blank paper grain smooth.',
+                        label: 'Sharpen',
                         value: adj.sharpen,
                         min: 0,
                         max: 100,
@@ -608,8 +569,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                         MinimalToggleRow(
                           icon: HugeIcons.strokeRoundedMagicWand01,
                           title: 'Reduce show-through',
-                          subtitle:
-                              'Suppresses faint reverse-side ink bleeding through thin paper.',
                           value: adj.showThrough,
                           onChanged: (v) {
                             final next = adj.copyWith(showThrough: v);
@@ -621,17 +580,15 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                     ] else ...[
                       MinimalPrimaryButton(
                         label: page.cropCorners != null
-                            ? 'Adjust 4-corner crop'
-                            : 'Crop & dewarp 4 corners',
+                            ? 'Adjust crop'
+                            : 'Crop corners',
                         icon: HugeIcons.strokeRoundedCrop,
                         secondary: true,
                         onPressed: isProcessing ? null : () => _openCrop(page),
                       ),
                       const SizedBox(height: 10),
                       MinimalSliderRow(
-                        label: 'Manual angle',
-                        description:
-                            'Positive values rotate clockwise. Fine-tunes tilt.',
+                        label: 'Angle',
                         value: effectiveAngle,
                         min: -12,
                         max: 12,
@@ -647,8 +604,6 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       const SizedBox(height: 8),
                       MinimalSliderRow(
                         label: 'Horizontal shift',
-                        description:
-                            'Moves print block left or right (% of page width).',
                         value: effectiveShift,
                         min: -18,
                         max: 18,
@@ -664,7 +619,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       if (!ov.isEmpty || page.cropCorners != null) ...[
                         const SizedBox(height: 10),
                         MinimalPrimaryButton(
-                          label: 'Clear manual overrides',
+                          label: 'Clear manual',
                           icon: HugeIcons.strokeRoundedRefresh,
                           secondary: true,
                           onPressed: () {
@@ -676,10 +631,9 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       ],
                     ],
                     if (doc.pages.length > 1) ...[
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       MinimalPrimaryButton(
-                        label:
-                            'Apply mode & tone to all ${doc.pages.length} pages',
+                        label: 'Apply to all ${doc.pages.length} pages',
                         icon: HugeIcons.strokeRoundedLayers01,
                         secondary: true,
                         onPressed:

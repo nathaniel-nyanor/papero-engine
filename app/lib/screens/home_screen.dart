@@ -99,17 +99,12 @@ class _HomeScreenState extends State<HomeScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Add pages to "${doc.title}"',
+                'Add to "${doc.title}"',
                 style: TextStyle(
                   color: c.ink,
                   fontSize: 16.5,
                   fontWeight: FontWeight.w600,
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'New scans or photos will be appended as separate pages in this document.',
-                style: TextStyle(color: c.inkSecondary, fontSize: 12.5),
               ),
               const SizedBox(height: 16),
               MinimalPrimaryButton(
@@ -119,7 +114,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
               const SizedBox(height: 10),
               MinimalPrimaryButton(
-                label: 'Choose multiple photos',
+                label: 'Choose photos',
                 icon: HugeIcons.strokeRoundedImageAdd01,
                 secondary: true,
                 onPressed: () => Navigator.pop(ctx, 'gallery'),
@@ -182,27 +177,13 @@ class _HomeScreenState extends State<HomeScreen> {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+                padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
                 child: Row(
                   children: [
                     Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Papero',
-                            style: Theme.of(context).textTheme.displaySmall,
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            'Offline scan restoration · On-device only',
-                            style: TextStyle(
-                              color: c.inkMuted,
-                              fontSize: 12.5,
-                              letterSpacing: -0.1,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        'Papero',
+                        style: Theme.of(context).textTheme.displaySmall,
                       ),
                     ),
                     if (widget.state.documents.isNotEmpty)
@@ -267,37 +248,24 @@ class _HomeScreenState extends State<HomeScreen> {
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 18),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: MinimalPrimaryButton(
-                              label: 'Scan pages',
-                              icon: HugeIcons.strokeRoundedCamera01,
-                              loading: _busy,
-                              onPressed: _captureFromCamera,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: MinimalPrimaryButton(
-                              label: 'Import photos',
-                              icon: HugeIcons.strokeRoundedImageAdd01,
-                              secondary: true,
-                              loading: _busy,
-                              onPressed: _importFromGallery,
-                            ),
-                          ),
-                        ],
+                      Expanded(
+                        child: MinimalPrimaryButton(
+                          label: 'Scan',
+                          icon: HugeIcons.strokeRoundedCamera01,
+                          loading: _busy,
+                          onPressed: _captureFromCamera,
+                        ),
                       ),
-                      const SizedBox(height: 8),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          'Select multiple photos to combine them into one multi-page PDF.',
-                          style: TextStyle(color: c.inkMuted, fontSize: 11.8),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: MinimalPrimaryButton(
+                          label: 'Import',
+                          icon: HugeIcons.strokeRoundedImageAdd01,
+                          secondary: true,
+                          loading: _busy,
+                          onPressed: _importFromGallery,
                         ),
                       ),
                     ],
@@ -427,7 +395,7 @@ class _EmptyLibraryView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             color: c.surface,
             borderRadius: BorderRadius.circular(24),
@@ -436,40 +404,31 @@ class _EmptyLibraryView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 48,
-                height: 48,
+                width: 44,
+                height: 44,
                 decoration: BoxDecoration(
                   color: c.ink,
-                  borderRadius: BorderRadius.circular(14),
+                  shape: BoxShape.circle,
                 ),
                 child: Center(
                   child: HugeIcon(
                     icon: HugeIcons.strokeRoundedScanImage,
-                    size: 24,
+                    size: 22,
                     color: c.bg,
                   ),
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
               Text(
-                'Straighter pages.\nNo cloud. No uploads.',
+                'Scan to PDF',
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
-              const SizedBox(height: 8),
-              Text(
-                'Every photo runs locally through the Papero Dart engine to straighten text, flatten shadows, balance color, and export PDFs right to Downloads/Papero.',
-                style: TextStyle(
-                  color: c.inkSecondary,
-                  fontSize: 13.5,
-                  height: 1.48,
-                ),
-              ),
-              const SizedBox(height: 22),
+              const SizedBox(height: 18),
               Row(
                 children: [
                   Expanded(
                     child: MinimalPrimaryButton(
-                      label: 'Scan pages',
+                      label: 'Scan',
                       icon: HugeIcons.strokeRoundedCamera01,
                       loading: busy,
                       onPressed: onScan,
@@ -478,7 +437,7 @@ class _EmptyLibraryView extends StatelessWidget {
                   const SizedBox(width: 10),
                   Expanded(
                     child: MinimalPrimaryButton(
-                      label: 'Import photos',
+                      label: 'Import',
                       icon: HugeIcons.strokeRoundedImageAdd01,
                       secondary: true,
                       loading: busy,
@@ -487,49 +446,34 @@ class _EmptyLibraryView extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-              Text(
-                'Select multiple photos to combine them into one multi-page PDF.',
-                style: TextStyle(color: c.inkMuted, fontSize: 11.8),
-              ),
             ],
           ),
         ),
         const SizedBox(height: 12),
         Material(
           color: c.surfaceSubtle,
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(999),
           child: InkWell(
             onTap: busy ? null : onTrySamples,
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(999),
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
               child: Row(
                 children: [
                   HugeIcon(
                     icon: HugeIcons.strokeRoundedBookOpen01,
-                    size: 20,
+                    size: 19,
                     color: c.ink,
                   ),
-                  const SizedBox(width: 14),
+                  const SizedBox(width: 12),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Try with sample scans',
-                          style: TextStyle(
-                            color: c.ink,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'Loads 2 bundled archival pages to test offline restoration.',
-                          style: TextStyle(color: c.inkSecondary, fontSize: 12.2),
-                        ),
-                      ],
+                    child: Text(
+                      'Try sample scans',
+                      style: TextStyle(
+                        color: c.ink,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                   HugeIcon(
@@ -541,13 +485,6 @@ class _EmptyLibraryView extends StatelessWidget {
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 22),
-        const StateBanner(
-          icon: HugeIcons.strokeRoundedInformationCircle,
-          title: 'How offline processing works',
-          message:
-              '1. Lighting and skew are measured on-device.  2. Pages are straightened and shadows flattened.  3. Exported PDFs save to Downloads/Papero and appear in Exports.',
         ),
       ],
     );

@@ -135,31 +135,10 @@ class _ExportsScreenState extends State<ExportsScreen> {
               slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Exports',
-                          style: Theme.of(context).textTheme.displaySmall,
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'History of built PDFs · Saved to Downloads/Papero',
-                          style: TextStyle(color: c.inkMuted, fontSize: 12.5),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-                    child: const StateBanner(
-                      icon: HugeIcons.strokeRoundedFolderDownload,
-                      title: 'Where your PDFs live',
-                      message:
-                          'On Android, every exported PDF is saved directly to Downloads/Papero/ so it appears in your Files app, and kept here as an offline backup.',
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+                    child: Text(
+                      'Exports',
+                      style: Theme.of(context).textTheme.displaySmall,
                     ),
                   ),
                 ),
@@ -171,7 +150,7 @@ class _ExportsScreenState extends State<ExportsScreen> {
                         controller: _searchController,
                         onChanged: (v) => setState(() => _query = v),
                         decoration: InputDecoration(
-                          hintText: 'Search exported PDFs…',
+                          hintText: 'Search exports…',
                           prefixIcon: Padding(
                             padding: const EdgeInsets.all(14),
                             child: HugeIcon(
@@ -191,10 +170,10 @@ class _ExportsScreenState extends State<ExportsScreen> {
                       child: StateBanner(
                         icon: HugeIcons.strokeRoundedPdf02,
                         title: widget.state.exports.isEmpty
-                            ? 'No PDFs exported yet'
+                            ? 'No PDFs yet'
                             : 'No matching exports',
                         message: widget.state.exports.isEmpty
-                            ? 'Open a document in Library and tap Export PDF. Every build will appear here with its saved file path.'
+                            ? null
                             : 'No exports match "$_query".',
                       ),
                     ),

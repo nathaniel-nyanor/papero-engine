@@ -255,26 +255,14 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                     MinimalSegmented<PdfPagePreset>(
                       selected: _pagePreset,
                       items: const [
-                        (PdfPagePreset.autoMatch, 'Match scan'),
+                        (PdfPagePreset.autoMatch, 'Match'),
                         (PdfPagePreset.a4, 'A4'),
                         (PdfPagePreset.letter, 'Letter'),
                       ],
                       onChanged: (v) => setState(() => _pagePreset = v),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      switch (_pagePreset) {
-                        PdfPagePreset.autoMatch =>
-                          'Each PDF page preserves the exact proportions of its scan.',
-                        PdfPagePreset.a4 =>
-                          'Standard 210 × 297 mm sheet, automatically rotated for landscape scans.',
-                        PdfPagePreset.letter =>
-                          'Standard 8.5 × 11 in sheet, automatically rotated for landscape scans.',
-                      },
-                      style: TextStyle(color: c.inkMuted, fontSize: 12),
-                    ),
-                    const SizedBox(height: 20),
-                    Text('Quality & size',
+                    const SizedBox(height: 18),
+                    Text('Quality',
                         style: Theme.of(context).textTheme.labelMedium),
                     const SizedBox(height: 8),
                     MinimalSegmented<PdfQualityPreset>(
@@ -286,40 +274,24 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
                       ],
                       onChanged: (v) => setState(() => _qualityPreset = v),
                     ),
-                    const SizedBox(height: 6),
-                    Text(
-                      switch (_qualityPreset) {
-                        PdfQualityPreset.compact =>
-                          'Smaller file size for quick messaging (1400 px edge).',
-                        PdfQualityPreset.balanced =>
-                          'Recommended for reading and sharing (1900 px edge).',
-                        PdfQualityPreset.high =>
-                          'Maximum sharpness for printing and archiving (2600 px edge).',
-                      },
-                      style: TextStyle(color: c.inkMuted, fontSize: 12),
-                    ),
                     const SizedBox(height: 18),
                     MinimalToggleRow(
                       icon: HugeIcons.strokeRoundedSparkles,
-                      title: 'Use enhanced pages',
-                      subtitle:
-                          'Turn off to export the untouched original photos instead.',
+                      title: 'Enhanced pages',
                       value: _useRestored,
                       onChanged: (v) => setState(() => _useRestored = v),
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     MinimalToggleRow(
                       icon: HugeIcons.strokeRoundedCrop,
-                      title: 'Add subtle print margin',
-                      subtitle:
-                          'Adds clean breathing room around each page inside the PDF.',
+                      title: 'Print margin',
                       value: _addMargin,
                       onChanged: (v) => setState(() => _addMargin = v),
                     ),
                     if (history.isNotEmpty) ...[
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 22),
                       Text(
-                        'Build history for this document',
+                        'History',
                         style: Theme.of(context).textTheme.labelMedium,
                       ),
                       const SizedBox(height: 10),

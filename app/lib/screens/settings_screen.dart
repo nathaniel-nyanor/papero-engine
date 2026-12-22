@@ -29,12 +29,7 @@ class SettingsScreen extends StatelessWidget {
                   'Settings',
                   style: Theme.of(context).textTheme.displaySmall,
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  'Defaults for new offline scans and PDFs.',
-                  style: TextStyle(color: c.inkMuted, fontSize: 12.5),
-                ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
                 Text('Appearance', style: Theme.of(context).textTheme.labelMedium),
                 const SizedBox(height: 8),
                 MinimalSegmented<ThemeMode>(
@@ -46,16 +41,15 @@ class SettingsScreen extends StatelessWidget {
                   ],
                   onChanged: state.setThemeMode,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
                 Text(
-                  'Default restoration',
+                  'Defaults',
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
                 const SizedBox(height: 8),
                 MinimalToggleRow(
                   icon: HugeIcons.strokeRoundedCrop,
                   title: 'Auto straighten',
-                  subtitle: 'Measure skew and perspective on import.',
                   value: defaults.straighten,
                   onChanged: (v) =>
                       state.setDefaultOptions(defaults.copyWith(straighten: v)),
@@ -64,7 +58,6 @@ class SettingsScreen extends StatelessWidget {
                 MinimalToggleRow(
                   icon: HugeIcons.strokeRoundedTextAlignCenter,
                   title: 'Auto center',
-                  subtitle: 'Balance horizontal margins around page content.',
                   value: defaults.center,
                   onChanged: (v) =>
                       state.setDefaultOptions(defaults.copyWith(center: v)),
@@ -73,15 +66,13 @@ class SettingsScreen extends StatelessWidget {
                 MinimalToggleRow(
                   icon: HugeIcons.strokeRoundedSparkles,
                   title: 'Clean shadows',
-                  subtitle: 'Even out paper lighting and book-fold creases.',
                   value: defaults.clean,
                   onChanged: (v) =>
                       state.setDefaultOptions(defaults.copyWith(clean: v)),
                 ),
                 const SizedBox(height: 8),
                 MinimalSliderRow(
-                  label: 'Default contrast',
-                  description: 'Keep at 0 to preserve original paper character.',
+                  label: 'Contrast',
                   value: defaults.contrast,
                   min: 0,
                   max: 100,
@@ -92,8 +83,7 @@ class SettingsScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 MinimalSliderRow(
-                  label: 'Default deyellow',
-                  description: 'Neutralize warm paper tone automatically.',
+                  label: 'Deyellow',
                   value: defaults.deyellow,
                   min: 0,
                   max: 100,
@@ -102,8 +92,8 @@ class SettingsScreen extends StatelessWidget {
                   onChanged: (v) =>
                       state.setDefaultOptions(defaults.copyWith(deyellow: v)),
                 ),
-                const SizedBox(height: 24),
-                Text('Default PDF', style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 22),
+                Text('PDF defaults', style: Theme.of(context).textTheme.labelMedium),
                 const SizedBox(height: 8),
                 MinimalSegmented<PdfPagePreset>(
                   selected: state.defaultPdfPreset,
@@ -124,14 +114,14 @@ class SettingsScreen extends StatelessWidget {
                   ],
                   onChanged: state.setDefaultQualityPreset,
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 22),
                 Text('Storage', style: Theme.of(context).textTheme.labelMedium),
                 const SizedBox(height: 8),
                 StateBanner(
                   icon: HugeIcons.strokeRoundedFolder02,
-                  title: 'On-device library',
+                  title: 'Library',
                   message:
-                      '${state.documents.length} document${state.documents.length == 1 ? '' : 's'} using ${AppState.formatBytes(state.storageBytes)}. Originals are never overwritten.',
+                      '${state.documents.length} doc${state.documents.length == 1 ? '' : 's'} · ${AppState.formatBytes(state.storageBytes)}',
                   trailing: TextButton(
                     onPressed: state.documents.isEmpty
                         ? null
@@ -140,9 +130,7 @@ class SettingsScreen extends StatelessWidget {
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text(
-                                  'Preview cache rebuilt from originals.',
-                                ),
+                                content: Text('Cache rebuilt.'),
                               ),
                             );
                           },
@@ -155,13 +143,6 @@ class SettingsScreen extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                const StateBanner(
-                  icon: HugeIcons.strokeRoundedInformationCircle,
-                  title: 'Papero Engine (Pure Dart)',
-                  message:
-                      '100% offline. No analytics, no network calls, no ML models. Ported from papero-engine (MIT License).',
                 ),
               ],
             );

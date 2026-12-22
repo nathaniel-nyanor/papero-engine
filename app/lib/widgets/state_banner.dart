@@ -7,7 +7,7 @@ import '../theme/papero_theme.dart';
 class StateBanner extends StatelessWidget {
   final List<List<dynamic>> icon;
   final String title;
-  final String message;
+  final String? message;
   final bool inverted;
   final bool loading;
   final Widget? trailing;
@@ -16,7 +16,7 @@ class StateBanner extends StatelessWidget {
     super.key,
     required this.icon,
     required this.title,
-    required this.message,
+    this.message,
     this.inverted = false,
     this.loading = false,
     this.trailing,
@@ -28,18 +28,20 @@ class StateBanner extends StatelessWidget {
     final bg = inverted ? c.ink : c.surface;
     final fg = inverted ? c.bg : c.ink;
     final sub = inverted ? c.bg.withValues(alpha: 0.72) : c.inkSecondary;
+    final hasMsg = message != null && message!.isNotEmpty;
 
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment:
+            hasMsg ? CrossAxisAlignment.start : CrossAxisAlignment.center,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 1),
+            padding: EdgeInsets.only(top: hasMsg ? 1 : 0),
             child: loading
                 ? SizedBox(
                     width: 18,
@@ -65,11 +67,13 @@ class StateBanner extends StatelessWidget {
                     letterSpacing: -0.1,
                   ),
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  message,
-                  style: TextStyle(color: sub, fontSize: 12.5, height: 1.38),
-                ),
+                if (hasMsg) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    message!,
+                    style: TextStyle(color: sub, fontSize: 12.5, height: 1.38),
+                  ),
+                ],
               ],
             ),
           ),

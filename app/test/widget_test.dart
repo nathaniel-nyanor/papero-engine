@@ -346,11 +346,11 @@ void main() {
 
       await tester.tap(find.text('Exports'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Where your PDFs live'), findsOneWidget);
+      expect(find.text('No PDFs yet'), findsOneWidget);
 
       await tester.tap(find.text('Settings'));
       await tester.pump(const Duration(milliseconds: 200));
-      expect(find.text('Default restoration'), findsOneWidget);
+      expect(find.text('Defaults'), findsOneWidget);
 
       await tester.tap(find.text('Library'));
       await tester.pump(const Duration(milliseconds: 200));
