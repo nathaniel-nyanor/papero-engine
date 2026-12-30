@@ -3,9 +3,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:hugeicons/hugeicons.dart';
-import 'package:image/image.dart' as img;
 
 import '../engine/engine.dart';
+import '../services/processing_service.dart';
 import '../theme/papero_theme.dart';
 import '../widgets/minimal_controls.dart';
 
@@ -31,6 +31,9 @@ class _CropScreenState extends State<CropScreen> {
   late List<Point> _corners;
   double? _aspect;
   int? _activeHandle;
+  List<Point>? _detected;
+  bool _touched = false;
+  bool _detecting = false;
 
   static const _fullFrame = [
     Point(0.04, 0.04),
@@ -39,23 +42,58 @@ class _CropScreenState extends State<CropScreen> {
     Point(0.04, 0.96),
   ];
 
+  bool get _hasSavedCustomCrop {
+    final c = widget.initialCorners;
+    return c != null && c.length == 4 && !isFullFrameQuad(c);
+  }
+
   @override
   void initState() {
     super.initState();
-    _corners = widget.initialCorners != null && widget.initialCorners!.length == 4
+    _corners = _hasSavedCustomCrop
         ? List<Point>.from(widget.initialCorners!)
         : List<Point>.from(_fullFrame);
     _measureAspect();
+    _autoDetect();
+  }
+
+  /// Finds the page edges automatically so the handles start on the paper
+  /// instead of the frame border. Never overrides a user's own drag.
+  Future<void> _autoDetect() async {
+    setState(() => _detecting = true);
+    List<Point>? found;
+    try {
+      found = await ProcessingService.detectCorners(
+        originalPath: widget.imagePath,
+        rotationQuarterTurns: widget.rotationQuarterTurns,
+      );
+    } catch (_) {
+      found = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _detecting = false;
+      _detected = found;
+      final isNoCrop = widget.initialCorners != null &&
+          widget.initialCorners!.length == 4 &&
+          isFullFrameQuad(widget.initialCorners!);
+      if (found != null && !_hasSavedCustomCrop && !isNoCrop && !_touched) {
+        _corners = List<Point>.from(found);
+      }
+    });
   }
 
   Future<void> _measureAspect() async {
-    final bytes = await File(widget.imagePath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null || !mounted) return;
-    final rotated = widget.rotationQuarterTurns % 2 == 1;
-    final w = rotated ? decoded.height : decoded.width;
-    final h = rotated ? decoded.width : decoded.height;
-    setState(() => _aspect = w / math.max(1, h));
+    try {
+      final size = await ProcessingService.readOrientedSize(
+        originalPath: widget.imagePath,
+        rotationQuarterTurns: widget.rotationQuarterTurns,
+      );
+      if (size == null || !mounted) return;
+      setState(() => _aspect = size.width / math.max(1, size.height));
+    } catch (_) {
+      // Leave fallback aspect if decode fails.
+    }
   }
 
   Rect _imageRect(Size box) {
@@ -89,7 +127,10 @@ class _CropScreenState extends State<CropScreen> {
       }
     }
     if (bestIdx >= 0) {
-      setState(() => _activeHandle = bestIdx);
+      setState(() {
+        _activeHandle = bestIdx;
+        _touched = true;
+      });
     }
   }
 
@@ -127,9 +168,12 @@ class _CropScreenState extends State<CropScreen> {
         title: const Text('Crop & dewarp'),
         actions: [
           TextButton(
-            onPressed: () => setState(() => _corners = List.from(_fullFrame)),
+            onPressed: () => setState(() {
+              _touched = true;
+              _corners = List.from(_detected ?? _fullFrame);
+            }),
             child: Text(
-              'Reset',
+              _detected != null ? 'Auto' : 'Reset',
               style: TextStyle(color: c.inkSecondary, fontWeight: FontWeight.w500),
             ),
           ),
@@ -140,7 +184,11 @@ class _CropScreenState extends State<CropScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 2, 20, 10),
             child: Text(
-              'Drag the four corners onto the page edges to straighten perspective and crop out the background.',
+              _detecting
+                  ? 'Finding the page edges…'
+                  : _detected != null
+                      ? 'Page edges found automatically. Drag any corner to fine-tune.'
+                      : 'Drag the four corners onto the page edges to straighten perspective and crop out the background.',
               style: TextStyle(color: c.inkSecondary, fontSize: 12.5, height: 1.4),
             ),
           ),

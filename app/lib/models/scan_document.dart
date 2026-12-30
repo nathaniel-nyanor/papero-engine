@@ -280,6 +280,11 @@ class ScanPage {
         renderRevision: renderRevision ?? this.renderRevision,
       );
 
+  bool get hasCustomCrop =>
+      cropCorners != null &&
+      cropCorners!.length == 4 &&
+      !isFullFrameQuad(cropCorners!);
+
   bool get needsReview {
     final d = diagnostics;
     if (status != PageStatus.ready || d == null) return false;

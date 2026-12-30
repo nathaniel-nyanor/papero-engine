@@ -93,7 +93,14 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
     );
     if (result == null) return;
     if (result.isEmpty) {
-      await _commit(clearCrop: true);
+      // "No crop": store the full frame so automatic page detection is
+      // skipped for this page (a cleared crop means "auto-detect").
+      await _commit(cropCorners: const [
+        Point(0, 0),
+        Point(1, 0),
+        Point(1, 1),
+        Point(0, 1),
+      ]);
     } else if (result.length == 4) {
       await _commit(cropCorners: result);
     }
@@ -268,7 +275,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                 icon: HugeIcon(
                   icon: HugeIcons.strokeRoundedCrop,
                   size: 20,
-                  color: page.cropCorners != null ? c.ink : c.inkSecondary,
+                  color: page.hasCustomCrop ? c.ink : c.inkSecondary,
                 ),
                 onPressed: isProcessing ? null : () => _openCrop(page),
               ),
@@ -579,7 +586,7 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
                       ],
                     ] else ...[
                       MinimalPrimaryButton(
-                        label: page.cropCorners != null
+                        label: page.hasCustomCrop
                             ? 'Adjust crop'
                             : 'Crop corners',
                         icon: HugeIcons.strokeRoundedCrop,

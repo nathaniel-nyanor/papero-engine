@@ -66,30 +66,73 @@ img.Image _capLongEdge(img.Image image, int maxEdge) {
   );
 }
 
-Future<Raster> _decodeWorkingRaster(
+/// Decodes, orients and caps the working copy, then perspective-crops it.
+///
+/// When the user hasn't placed corners manually, the page boundary is found
+/// automatically with [detectDocumentCorners] so desks, tables, fingers and
+/// off-page shadows never reach the enhancement stage or the final PDF.
+Future<({Raster raster, bool cropped})> _decodeWorkingRaster(
   String originalPath,
   int rotationQuarterTurns,
   List<Point>? cropCorners,
-  int maxEdge,
-) async {
-  final rawBytes = await File(originalPath).readAsBytes();
+  int maxEdge, {
+  bool autoCrop = true,
+}) async {
+  final decoded = await _decodeOriented(originalPath, rotationQuarterTurns);
+  final capped = _capLongEdge(decoded, maxEdge);
+
+  var raster = _imageToRaster(capped);
+  var corners = cropCorners != null && cropCorners.length == 4 ? cropCorners : null;
+  if (corners == null && autoCrop) {
+    corners = detectDocumentCorners(raster);
+  }
+  if (corners != null && isFullFrameQuad(corners)) {
+    // Explicit "No crop" from the crop screen.
+    return (raster: raster, cropped: false);
+  }
+  if (corners != null) {
+    raster = warpQuad(raster, corners, maxEdge: maxEdge);
+  }
+  return (raster: raster, cropped: corners != null);
+}
+
+Future<img.Image> _decodeOriented(String path, int rotationQuarterTurns) async {
+  final rawBytes = await File(path).readAsBytes();
   var decoded = img.decodeImage(rawBytes);
   if (decoded == null) {
     throw const FormatException('Could not decode this image file.');
   }
   decoded = img.bakeOrientation(decoded);
-  decoded = _applyQuarterTurns(decoded, rotationQuarterTurns);
-  decoded = _capLongEdge(decoded, maxEdge);
-
-  var raster = _imageToRaster(decoded);
-  if (cropCorners != null && cropCorners.length == 4) {
-    raster = warpQuad(raster, cropCorners, maxEdge: maxEdge);
-  }
-  return raster;
+  return _applyQuarterTurns(decoded, rotationQuarterTurns);
 }
 
 class ProcessingService {
   static const int maxWorkingEdge = 2048;
+
+  /// Reads an image's EXIF-oriented, user-rotated dimensions on a background
+  /// isolate so the crop UI always matches the displayed orientation.
+  static Future<({int width, int height})?> readOrientedSize({
+    required String originalPath,
+    required int rotationQuarterTurns,
+  }) {
+    return Isolate.run(() async {
+      final decoded = await _decodeOriented(originalPath, rotationQuarterTurns);
+      return (width: decoded.width, height: decoded.height);
+    });
+  }
+
+  /// Finds the page boundary in a photo (after EXIF + user rotation) and
+  /// returns normalized `[tl, tr, br, bl]` corners, or `null` if none found.
+  /// Used to pre-place the handles in the crop screen.
+  static Future<List<Point>?> detectCorners({
+    required String originalPath,
+    required int rotationQuarterTurns,
+  }) {
+    return Isolate.run(() async {
+      final decoded = await _decodeOriented(originalPath, rotationQuarterTurns);
+      return detectDocumentCorners(_imageToRaster(_capLongEdge(decoded, 1024)));
+    });
+  }
 
   /// Stage 1 of memory-safe batch processing: measures a single page on a
   /// downscaled copy inside an isolate and returns only its compact [Analysis]
@@ -100,7 +143,7 @@ class ProcessingService {
     List<Point>? cropCorners,
   }) {
     return Isolate.run(() async {
-      final raster = await _decodeWorkingRaster(
+      final (:raster, cropped: _) = await _decodeWorkingRaster(
         originalPath,
         rotationQuarterTurns,
         cropCorners,
@@ -129,8 +172,7 @@ class ProcessingService {
     Registration? registration,
   }) {
     return Isolate.run(() async {
-      final hasCrop = cropCorners != null && cropCorners.length == 4;
-      final raster = await _decodeWorkingRaster(
+      final (:raster, cropped: hasCrop) = await _decodeWorkingRaster(
         originalPath,
         rotationQuarterTurns,
         cropCorners,

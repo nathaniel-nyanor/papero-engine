@@ -123,8 +123,14 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   return Raster(width: outW, height: outH, data: out);
 }
 
-/// Estimates a smooth local paper illumination field (RGB) using a
-/// morphological max filter (to erase dark ink) followed by separable box blurs.
+/// Estimates a smooth local paper illumination field (RGB).
+///
+/// Each grid cell takes a robust 85th-percentile paper sample, then a
+/// morphological *closing* (O(N) monotonic-deque max followed by equal min)
+/// erases ink, stamps, and signatures while preserving shadow boundaries.
+/// Finally, two passes of edge-preserving bilateral smoothing clean up grid
+/// blockiness and noise without bleeding bright paper across sharp hand or
+/// phone shadows (which caused dark silhouette halos under box blurring).
 ({
   int gw,
   int gh,
@@ -138,53 +144,64 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   final w = src.width;
   final h = src.height;
   final data = src.data;
-  const targetEdge = 160;
+  const targetEdge = 288;
   final scale = math.min(1.0, targetEdge / math.max(w, h));
   final gw = math.max(8, (w * scale).round());
   final gh = math.max(8, (h * scale).round());
+  final gn = gw * gh;
 
-  final rGrid = Float32List(gw * gh);
-  final gGrid = Float32List(gw * gh);
-  final bGrid = Float32List(gw * gh);
+  final rGrid = Float32List(gn);
+  final gGrid = Float32List(gn);
+  final bGrid = Float32List(gn);
 
   final xRatio = w / gw;
   final yRatio = h / gh;
   final lumHist = Uint32List(256);
   var histTotal = 0;
+  final cellL = Float32List(64);
+  final cellI = Int32List(64);
 
   for (var gy = 0; gy < gh; gy++) {
     final y0 = (gy * yRatio).floor();
-    final y1 = math.min(h, ((gy + 1) * yRatio).ceil());
+    final y1 = math.max(y0 + 1, math.min(h, ((gy + 1) * yRatio).ceil()));
+    final stepY = math.max(1, (y1 - y0) ~/ 5);
     for (var gx = 0; gx < gw; gx++) {
       final x0 = (gx * xRatio).floor();
-      final x1 = math.min(w, ((gx + 1) * xRatio).ceil());
-      var bestL = -1.0;
-      var br = 240.0;
-      var bg = 240.0;
-      var bb = 240.0;
-      final stepY = math.max(1, (y1 - y0) ~/ 4);
-      final stepX = math.max(1, (x1 - x0) ~/ 4);
+      final x1 = math.max(x0 + 1, math.min(w, ((gx + 1) * xRatio).ceil()));
+      final stepX = math.max(1, (x1 - x0) ~/ 5);
+      var count = 0;
       for (var y = y0; y < y1; y += stepY) {
+        final row = y * w;
         for (var x = x0; x < x1; x += stepX) {
-          final i = (y * w + x) * 4;
-          final r = data[i].toDouble();
-          final g = data[i + 1].toDouble();
-          final b = data[i + 2].toDouble();
-          final l = light(r, g, b);
+          final i = (row + x) * 4;
+          final l = light(data[i], data[i + 1], data[i + 2]);
           lumHist[l.round().clamp(0, 255)]++;
           histTotal++;
-          if (l > bestL) {
-            bestL = l;
-            br = r;
-            bg = g;
-            bb = b;
+          if (count < 64) {
+            cellL[count] = l;
+            cellI[count] = i;
+            count++;
           }
         }
       }
+      // Small insertion sort (zero allocations) for 85th-percentile sample.
+      for (var a = 1; a < count; a++) {
+        final kl = cellL[a];
+        final ki = cellI[a];
+        var j = a - 1;
+        while (j >= 0 && cellL[j] > kl) {
+          cellL[j + 1] = cellL[j];
+          cellI[j + 1] = cellI[j];
+          j--;
+        }
+        cellL[j + 1] = kl;
+        cellI[j + 1] = ki;
+      }
+      final pick = cellI[((count - 1) * 0.85).round()];
       final k = gy * gw + gx;
-      rGrid[k] = br;
-      gGrid[k] = bg;
-      bGrid[k] = bb;
+      rGrid[k] = data[pick].toDouble();
+      gGrid[k] = data[pick + 1].toDouble();
+      bGrid[k] = data[pick + 2].toDouble();
     }
   }
 
@@ -199,7 +216,7 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   var pgSum = 0.0;
   var pbSum = 0.0;
   var pCount = 0;
-  for (var i = 0; i < rGrid.length; i++) {
+  for (var i = 0; i < gn; i++) {
     final l = light(rGrid[i], gGrid[i], bGrid[i]);
     if ((l - p90).abs() <= 16) {
       prSum += rGrid[i];
@@ -212,73 +229,138 @@ Raster warpQuad(Raster src, List<Point> normalizedCorners, {int maxEdge = 2048})
   final pg = pCount > 0 ? pgSum / pCount : p90.toDouble();
   final pb = pCount > 0 ? pbSum / pCount : p90.toDouble();
 
-  final dilR = math.max(2, (math.min(gw, gh) * 0.04).round());
-  Float32List dilate(Float32List input) {
-    final horiz = Float32List(gw * gh);
+  final dilR = math.max(2, (math.min(gw, gh) * 0.032).round());
+  final tmp = Float32List(gn);
+  final deque = Int32List(math.max(gw, gh) + 1);
+
+  void morph(Float32List ch, bool takeMax) {
+    for (var y = 0; y < gh; y++) {
+      final row = y * gw;
+      var head = 0, tail = 0;
+      for (var x = 0; x < gw + dilR; x++) {
+        if (x < gw) {
+          final v = ch[row + x];
+          while (tail > head &&
+              (takeMax
+                  ? ch[row + deque[tail - 1]] <= v
+                  : ch[row + deque[tail - 1]] >= v)) {
+            tail--;
+          }
+          deque[tail++] = x;
+        }
+        final outX = x - dilR;
+        if (outX >= 0) {
+          while (tail > head && deque[head] < outX - dilR) {
+            head++;
+          }
+          tmp[row + outX] = ch[row + deque[head]];
+        }
+      }
+    }
+    for (var x = 0; x < gw; x++) {
+      var head = 0, tail = 0;
+      for (var y = 0; y < gh + dilR; y++) {
+        if (y < gh) {
+          final v = tmp[y * gw + x];
+          while (tail > head &&
+              (takeMax
+                  ? tmp[deque[tail - 1] * gw + x] <= v
+                  : tmp[deque[tail - 1] * gw + x] >= v)) {
+            tail--;
+          }
+          deque[tail++] = y;
+        }
+        final outY = y - dilR;
+        if (outY >= 0) {
+          while (tail > head && deque[head] < outY - dilR) {
+            head++;
+          }
+          ch[outY * gw + x] = tmp[deque[head] * gw + x];
+        }
+      }
+    }
+  }
+
+  // Closing = dilate then erode: erases dark ink without shifting large-scale
+  // shadow edges.
+  morph(rGrid, true);
+  morph(rGrid, false);
+  morph(gGrid, true);
+  morph(gGrid, false);
+  morph(bGrid, true);
+  morph(bGrid, false);
+
+  // Two-pass separable joint bilateral filter guided by closed luma: smooths
+  // cell noise and gentle gradients while stopping cleanly at sharp hand
+  // shadow boundaries so no dark/bright halo appears.
+  const bRad = 2;
+  const invTwoSigmaR2 = 1.0 / (2.0 * 18.0 * 18.0);
+  const spatial = [0.61, 0.88, 1.0, 0.88, 0.61];
+  final guide = Float32List(gn);
+  final outR = Float32List(gn);
+  final outG = Float32List(gn);
+  final outB = Float32List(gn);
+  final midR = Float32List(gn);
+  final midG = Float32List(gn);
+  final midB = Float32List(gn);
+
+  var curR = rGrid;
+  var curG = gGrid;
+  var curB = bGrid;
+  for (var pass = 0; pass < 2; pass++) {
+    for (var i = 0; i < gn; i++) {
+      guide[i] = light(curR[i], curG[i], curB[i]);
+    }
     for (var y = 0; y < gh; y++) {
       final row = y * gw;
       for (var x = 0; x < gw; x++) {
-        var m = 0.0;
-        final x0 = math.max(0, x - dilR);
-        final x1 = math.min(gw - 1, x + dilR);
-        for (var i = x0; i <= x1; i++) {
-          final v = input[row + i];
-          if (v > m) m = v;
+        final idx = row + x;
+        final g0 = guide[idx];
+        var sr = 0.0, sg = 0.0, sb = 0.0, ws = 0.0;
+        for (var dx = -bRad; dx <= bRad; dx++) {
+          final nx = x + dx;
+          if (nx < 0 || nx >= gw) continue;
+          final ni = row + nx;
+          final d = guide[ni] - g0;
+          final wgt = spatial[dx + bRad] * math.exp(-d * d * invTwoSigmaR2);
+          sr += curR[ni] * wgt;
+          sg += curG[ni] * wgt;
+          sb += curB[ni] * wgt;
+          ws += wgt;
         }
-        horiz[row + x] = m;
+        midR[idx] = sr / ws;
+        midG[idx] = sg / ws;
+        midB[idx] = sb / ws;
       }
     }
-    final out = Float32List(gw * gh);
-    for (var y = 0; y < gh; y++) {
-      final y0 = math.max(0, y - dilR);
-      final y1 = math.min(gh - 1, y + dilR);
-      for (var x = 0; x < gw; x++) {
-        var m = 0.0;
-        for (var j = y0; j <= y1; j++) {
-          final v = horiz[j * gw + x];
-          if (v > m) m = v;
-        }
-        out[y * gw + x] = m;
-      }
-    }
-    return out;
-  }
-
-  Float32List boxBlur(Float32List input, int radius) {
-    final horiz = Float32List(gw * gh);
     for (var y = 0; y < gh; y++) {
       final row = y * gw;
       for (var x = 0; x < gw; x++) {
-        final x0 = math.max(0, x - radius);
-        final x1 = math.min(gw - 1, x + radius);
-        var sum = 0.0;
-        for (var i = x0; i <= x1; i++) {
-          sum += input[row + i];
+        final idx = row + x;
+        final g0 = guide[idx];
+        var sr = 0.0, sg = 0.0, sb = 0.0, ws = 0.0;
+        for (var dy = -bRad; dy <= bRad; dy++) {
+          final ny = y + dy;
+          if (ny < 0 || ny >= gh) continue;
+          final ni = ny * gw + x;
+          final d = light(midR[ni], midG[ni], midB[ni]) - g0;
+          final wgt = spatial[dy + bRad] * math.exp(-d * d * invTwoSigmaR2);
+          sr += midR[ni] * wgt;
+          sg += midG[ni] * wgt;
+          sb += midB[ni] * wgt;
+          ws += wgt;
         }
-        horiz[row + x] = sum / (x1 - x0 + 1);
+        outR[idx] = sr / ws;
+        outG[idx] = sg / ws;
+        outB[idx] = sb / ws;
       }
     }
-    final out = Float32List(gw * gh);
-    for (var y = 0; y < gh; y++) {
-      final y0 = math.max(0, y - radius);
-      final y1 = math.min(gh - 1, y + radius);
-      final count = y1 - y0 + 1;
-      for (var x = 0; x < gw; x++) {
-        var sum = 0.0;
-        for (var j = y0; j <= y1; j++) {
-          sum += horiz[j * gw + x];
-        }
-        out[y * gw + x] = sum / count;
-      }
-    }
-    return out;
+    curR = Float32List.fromList(outR);
+    curG = Float32List.fromList(outG);
+    curB = Float32List.fromList(outB);
   }
 
-  final blurR = math.max(2, (math.min(gw, gh) * 0.035).round());
-  final bgR = boxBlur(dilate(rGrid), blurR);
-  final bgG = boxBlur(dilate(gGrid), blurR);
-  final bgB = boxBlur(dilate(bGrid), blurR);
-  return (gw: gw, gh: gh, r: bgR, g: bgG, b: bgB, pr: pr, pg: pg, pb: pb);
+  return (gw: gw, gh: gh, r: outR, g: outG, b: outB, pr: pr, pg: pg, pb: pb);
 }
 
 /// Samples median RGB along the inner border ring of a raster to seamlessly fill
@@ -340,6 +422,9 @@ Raster enhanceDocument(
   final bNorm = (brightness / 100).clamp(-0.5, 0.5);
 
   final pMax = math.max(40.0, math.max(bg.pr, math.max(bg.pg, bg.pb)));
+  final prS = math.max(20.0, bg.pr);
+  final pgS = math.max(20.0, bg.pg);
+  final pbS = math.max(20.0, bg.pb);
   // At deyellow=0, Color preserves the paper's natural warmth while flattening
   // uneven lighting. At deyellow=100, full per-channel white balance plus
   // cool-paper neutralization produces crisp neutral white paper.
@@ -350,6 +435,12 @@ Raster enhanceDocument(
   final sx = (bg.gw - 1) / math.max(1, w - 1);
   final sy = (bg.gh - 1) / math.max(1, h - 1);
   final gw = bg.gw;
+
+  final bgLuma = Float32List(bg.gw * bg.gh);
+  for (var i = 0; i < bgLuma.length; i++) {
+    bgLuma[i] = light(bg.r[i], bg.g[i], bg.b[i]);
+  }
+  final rowStride = w * 4;
 
   for (var y = 0; y < h; y++) {
     final fy = y * sy;
@@ -374,26 +465,81 @@ Raster enhanceDocument(
         return math.max(40.0, top + ty * (bot - top));
       }
 
-      final br = sampleField(bg.r);
-      final bgc = sampleField(bg.g);
-      final bb = sampleField(bg.b);
-      final bgMax = math.max(40.0, math.max(br, math.max(bgc, bb)));
-
-      // Decoupled scalar illumination divisor anchored to brightest paper
-      // channel so natural warm paper tint survives at deyellow=0.
-      final illum = pMax + flattenMix * (bgMax - pMax);
-      final wbR = bg.pr + flattenMix * (br - bg.pr);
-      final wbG = bg.pg + flattenMix * (bgc - bg.pg);
-      final wbB = bg.pb + flattenMix * (bb - bg.pb);
-
-      final divR = math.max(40.0, illum + wbMix * (wbR - illum));
-      final divG = math.max(40.0, illum + wbMix * (wbG - illum));
-      final divB = math.max(40.0, illum + wbMix * (wbB - illum));
+      var br = sampleField(bg.r);
+      var bgc = sampleField(bg.g);
+      var bb = sampleField(bg.b);
 
       final p = (y * w + x) * 4;
       final sr = src[p].toDouble();
       final sg = src[p + 1].toDouble();
       final sb = src[p + 2].toDouble();
+
+      // When a grid cell straddles a sharp hand/phone shadow boundary,
+      // bilinear upsampling smears the step and leaves a thin dark seam.
+      // Refine paper pixels (not colored ink and not thin dark strokes) to
+      // their exact illumination along the shadow-to-lit paper line.
+      if (flattenMix > 0) {
+        var minI = i00, maxI = i00;
+        var minL = bgLuma[i00], maxL = minL;
+        final l10 = bgLuma[i10];
+        if (l10 < minL) { minL = l10; minI = i10; }
+        if (l10 > maxL) { maxL = l10; maxI = i10; }
+        final l01 = bgLuma[i01];
+        if (l01 < minL) { minL = l01; minI = i01; }
+        if (l01 > maxL) { maxL = l01; maxI = i01; }
+        final l11 = bgLuma[i11];
+        if (l11 < minL) { minL = l11; minI = i11; }
+        if (l11 > maxL) { maxL = l11; maxI = i11; }
+        if (maxL - minL > 20) {
+          final pL = light(sr, sg, sb);
+          if (pL >= minL * 0.85 && pL <= maxL * 1.15) {
+            final t = ((pL - minL) / (maxL - minL)).clamp(0.0, 1.0);
+            final er = bg.r[minI] + t * (bg.r[maxI] - bg.r[minI]);
+            final eg = bg.g[minI] + t * (bg.g[maxI] - bg.g[minI]);
+            final eb = bg.b[minI] + t * (bg.b[maxI] - bg.b[minI]);
+            final maxErr = math.max(
+              (sr - er).abs(),
+              math.max((sg - eg).abs(), (sb - eb).abs()),
+            );
+            if (maxErr < 16) {
+              // Skip narrow dark ink strokes flanked by brighter paper.
+              var isStroke = false;
+              if (x >= 2 && x < w - 2 && y >= 2 && y < h - 2) {
+                final lL = light(src[p - 8], src[p - 7], src[p - 6]);
+                final lR = light(src[p + 8], src[p + 9], src[p + 10]);
+                final pU = p - 2 * rowStride;
+                final pD = p + 2 * rowStride;
+                final lU = light(src[pU], src[pU + 1], src[pU + 2]);
+                final lD = light(src[pD], src[pD + 1], src[pD + 2]);
+                if ((pL < lL - 18 && pL < lR - 18) ||
+                    (pL < lU - 18 && pL < lD - 18)) {
+                  isStroke = true;
+                }
+              }
+              if (!isStroke) {
+                br = math.max(40.0, er);
+                bgc = math.max(40.0, eg);
+                bb = math.max(40.0, eb);
+              }
+            }
+          }
+        }
+      }
+
+      // Per-channel illumination divisor. Each channel is divided by its own
+      // local paper level and re-anchored to the global paper colour, so a
+      // bluish hand shadow or warm lamp patch is neutralised while the page's
+      // overall natural tint survives at deyellow=0.
+      final illumR = pMax + flattenMix * (br * pMax / prS - pMax);
+      final illumG = pMax + flattenMix * (bgc * pMax / pgS - pMax);
+      final illumB = pMax + flattenMix * (bb * pMax / pbS - pMax);
+      final wbR = bg.pr + flattenMix * (br - bg.pr);
+      final wbG = bg.pg + flattenMix * (bgc - bg.pg);
+      final wbB = bg.pb + flattenMix * (bb - bg.pb);
+
+      final divR = math.max(40.0, illumR + wbMix * (wbR - illumR));
+      final divG = math.max(40.0, illumG + wbMix * (wbG - illumG));
+      final divB = math.max(40.0, illumB + wbMix * (wbB - illumB));
 
       var nr = (sr / divR).clamp(0.0, 1.35);
       var ng = (sg / divG).clamp(0.0, 1.35);
@@ -503,25 +649,29 @@ Raster runEnginePipeline({
   EnhanceMode enhanceMode = EnhanceMode.enhancedColor,
   bool manualCropApplied = false,
 }) {
+  // Once a crop (automatic or manual) has framed the physical paper corners,
+  // automatic horizontal text-centering would shove asymmetric forms/receipts
+  // off the edge. Manual override.shift sliders still work as expected.
+  final effectiveAnalysis = manualCropApplied
+      ? Analysis(
+          angle: analysis.angle,
+          shift: 0,
+          unrotatedShift: 0,
+          review: analysis.review,
+          paper: analysis.paper,
+          stock: analysis.stock,
+          ink: analysis.ink,
+          print: analysis.print,
+          box: null,
+          ruled: analysis.ruled,
+          capture: null,
+          corners: null,
+          aspect: analysis.aspect,
+          likelySideways: analysis.likelySideways,
+        )
+      : analysis;
+
   if (enhanceMode == EnhanceMode.paperoAuto) {
-    final effectiveAnalysis = manualCropApplied
-        ? Analysis(
-            angle: analysis.angle,
-            shift: analysis.shift,
-            unrotatedShift: analysis.unrotatedShift,
-            review: analysis.review,
-            paper: analysis.paper,
-            stock: analysis.stock,
-            ink: analysis.ink,
-            print: analysis.print,
-            box: null,
-            ruled: analysis.ruled,
-            capture: null,
-            corners: null,
-            aspect: analysis.aspect,
-            likelySideways: analysis.likelySideways,
-          )
-        : analysis;
     return restore(
       source,
       effectiveAnalysis,
@@ -575,7 +725,7 @@ Raster runEnginePipeline({
 
   return rectifyGeometry(
     enhanced,
-    analysis,
+    effectiveAnalysis,
     options: adjustments,
     override: override,
     registration: manualCropApplied ? null : registration,
