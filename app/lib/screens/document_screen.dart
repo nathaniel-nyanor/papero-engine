@@ -35,7 +35,9 @@ class _DocumentScreenState extends State<DocumentScreen> {
     try {
       final photo = await _picker.pickImage(
         source: ImageSource.camera,
-        imageQuality: 96,
+        maxWidth: 2600,
+        maxHeight: 2600,
+        imageQuality: 94,
       );
       if (photo == null) return;
       await widget.state.addPagesToDocument(widget.docId, [photo.path]);
@@ -62,7 +64,11 @@ class _DocumentScreenState extends State<DocumentScreen> {
 
   Future<void> _addFromGallery() async {
     try {
-      final picked = await _picker.pickMultiImage(imageQuality: 96);
+      final picked = await _picker.pickMultiImage(
+        maxWidth: 2600,
+        maxHeight: 2600,
+        imageQuality: 94,
+      );
       if (picked.isEmpty) return;
       final added = await widget.state.addPagesToDocument(
         widget.docId,

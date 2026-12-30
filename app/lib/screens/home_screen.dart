@@ -37,7 +37,9 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final photo = await _picker.pickImage(
         source: ImageSource.camera,
-        imageQuality: 96,
+        maxWidth: 2600,
+        maxHeight: 2600,
+        imageQuality: 94,
       );
       if (photo == null || !mounted) return;
       if (targetDocId != null) {
@@ -64,7 +66,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _importFromGallery({String? targetDocId}) async {
     try {
-      final picked = await _picker.pickMultiImage(imageQuality: 96);
+      final picked = await _picker.pickMultiImage(
+        maxWidth: 2600,
+        maxHeight: 2600,
+        imageQuality: 94,
+      );
       if (picked.isEmpty || !mounted) return;
       final paths = picked.map((x) => x.path).toList();
       if (targetDocId != null) {

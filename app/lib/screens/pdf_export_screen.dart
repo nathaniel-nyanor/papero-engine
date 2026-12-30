@@ -106,7 +106,13 @@ class _PdfExportScreenState extends State<PdfExportScreen> {
     if (!File(record.internalPath).existsSync()) return;
     await SharePlus.instance.share(
       ShareParams(
-        files: [XFile(record.internalPath, mimeType: 'application/pdf')],
+        files: [
+          XFile(
+            record.internalPath,
+            name: record.fileName,
+            mimeType: 'application/pdf',
+          ),
+        ],
         text: record.fileName,
       ),
     );

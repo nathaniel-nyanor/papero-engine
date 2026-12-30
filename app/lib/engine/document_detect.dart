@@ -45,7 +45,7 @@ List<Point>? detectDocumentCorners(Raster source) {
   final sh = source.height;
   if (sw < 32 || sh < 32) return null;
 
-  const targetEdge = 384;
+  const targetEdge = 320;
   final scale = math.min(1.0, targetEdge / math.max(sw, sh));
   final w = math.max(16, (sw * scale).round());
   final h = math.max(16, (sh * scale).round());
@@ -215,8 +215,24 @@ List<Point>? detectDocumentCorners(Raster source) {
       totalInk++;
     }
   }
+  // Blur-tolerant fallback when camera shake smears thin handwriting strokes.
+  if (totalInk < 80) {
+    for (var i = 0; i < n; i++) {
+      if (ink[i] == 1 || sat[i] > inkMaxSat) continue;
+      final lv = luma[i];
+      if (lv < seedL * 0.25) continue;
+      final drop = lv - rawLuma[i];
+      final relDrop = drop / math.max(25.0, lv);
+      if (drop > 11 && relDrop > 0.12) {
+        ink[i] = 1;
+        totalInk++;
+      }
+    }
+  }
 
   final queue = Int32List(n);
+  final openBuf = Float32List(n);
+  final seenMasks = <Uint8List>[];
   final openRadius = math.max(2, (math.max(w, h) * 0.008).round());
   final ctx = _DetectContext(
     w: w,
@@ -270,7 +286,17 @@ List<Point>? detectDocumentCorners(Raster source) {
       seedSat: seedSat,
       chromaTol: cfg.chroma,
     );
-    final extracted = _quadFromMask(mask, seeds, w, h, openRadius, morphBuf, deque);
+    final extracted = _quadFromMask(
+      mask,
+      seeds,
+      w,
+      h,
+      openRadius,
+      openBuf,
+      morphBuf,
+      deque,
+      seenMasks,
+    );
     if (extracted != null) consider(extracted.corners, extracted.fill);
   }
 
@@ -304,7 +330,17 @@ List<Point>? detectDocumentCorners(Raster source) {
     }
   }
   for (final pm in [paperMask1, paperMask2, paperMask3]) {
-    final extracted = _quadFromMask(pm, seeds, w, h, openRadius, morphBuf, deque);
+    final extracted = _quadFromMask(
+      pm,
+      seeds,
+      w,
+      h,
+      openRadius,
+      openBuf,
+      morphBuf,
+      deque,
+      seenMasks,
+    );
     if (extracted != null) consider(extracted.corners, extracted.fill);
   }
 
@@ -563,18 +599,19 @@ Uint8List _open(
   int w,
   int h,
   int radius,
+  Float32List openBuf,
   Float32List morphBuf,
   Int32List deque,
 ) {
-  final f = Float32List(w * h);
-  for (var i = 0; i < f.length; i++) {
-    f[i] = mask[i].toDouble();
+  final n = w * h;
+  for (var i = 0; i < n; i++) {
+    openBuf[i] = mask[i].toDouble();
   }
-  _morphFast(f, morphBuf, deque, w, h, radius, false);
-  _morphFast(f, morphBuf, deque, w, h, radius, true);
-  final out = Uint8List(w * h);
-  for (var i = 0; i < f.length; i++) {
-    out[i] = f[i] > 0.5 ? 1 : 0;
+  _morphFast(openBuf, morphBuf, deque, w, h, radius, false);
+  _morphFast(openBuf, morphBuf, deque, w, h, radius, true);
+  final out = Uint8List(n);
+  for (var i = 0; i < n; i++) {
+    out[i] = openBuf[i] > 0.5 ? 1 : 0;
   }
   return out;
 }
@@ -718,8 +755,19 @@ List<int> _maxQuad(List<Point> hull) {
     argBest((p) => p.x + p.y), // br
     argBest((p) => p.y - p.x), // bl
   ];
-  double area(List<int> id) => _polyArea([for (final i in id) hull[i]]);
-  var cur = area(idx);
+  double quadArea4(List<int> id) {
+    final p0 = hull[id[0]];
+    final p1 = hull[id[1]];
+    final p2 = hull[id[2]];
+    final p3 = hull[id[3]];
+    final a = (p0.x * p1.y - p1.x * p0.y) +
+        (p1.x * p2.y - p2.x * p1.y) +
+        (p2.x * p3.y - p3.x * p2.y) +
+        (p3.x * p0.y - p0.x * p3.y);
+    return a.abs() * 0.5;
+  }
+
+  var cur = quadArea4(idx);
   for (var iter = 0; iter < 12; iter++) {
     var improved = false;
     for (var c = 0; c < 4; c++) {
@@ -727,7 +775,7 @@ List<int> _maxQuad(List<Point> hull) {
       var bestI = saved;
       for (var i = 0; i < m; i++) {
         idx[c] = i;
-        final a = area(idx);
+        final a = quadArea4(idx);
         if (a > cur + 1e-6) {
           cur = a;
           bestI = i;
@@ -777,12 +825,35 @@ Point? _intersect(({double nx, double ny, double c}) a,
   int w,
   int h,
   int openRadius,
+  Float32List openBuf,
   Float32List morphBuf,
   Int32List deque,
+  List<Uint8List> seenMasks,
 ) {
   var mask = _seedComponent(rawMask, seeds, w, h);
   _fillHoles(mask, w, h);
-  mask = _open(mask, w, h, openRadius, morphBuf, deque);
+
+  final len = w * h;
+  var fgCount = 0;
+  for (var i = 0; i < len; i++) {
+    fgCount += mask[i];
+  }
+  if (fgCount < len * 0.12) return null;
+
+  final maxDiff = math.max(8, (len >> 2) ~/ 500);
+  for (final prev in seenMasks) {
+    var diff = 0;
+    for (var i = 0; i < len; i += 4) {
+      if (mask[i] != prev[i]) {
+        diff++;
+        if (diff > maxDiff) break;
+      }
+    }
+    if (diff <= maxDiff) return null;
+  }
+  seenMasks.add(mask);
+
+  mask = _open(mask, w, h, openRadius, openBuf, morphBuf, deque);
   mask = _seedComponent(mask, seeds, w, h);
 
   var regionArea = 0;
@@ -1211,18 +1282,23 @@ _Candidate? _scoreCandidate(List<Point> quad, double maskFill, _DetectContext ct
       final iy = (py + 4 * ny).round();
       final ox = (px - 4 * nx).round();
       final oy = (py - 4 * ny).round();
-      if (ix < 0 || ix >= w || iy < 0 || iy >= h || ox < 0 || ox >= w || oy < 0 || oy >= h) {
+      if (ix < 0 || ix >= w || iy < 0 || iy >= h) {
+        continue;
+      }
+      final cox = ox.clamp(0, w - 1);
+      final coy = oy.clamp(0, h - 1);
+      if ((cox - ix).abs() + (coy - iy).abs() < 2) {
         continue;
       }
       totalPts++;
       final ik = iy * w + ix;
-      final ok = oy * w + ox;
+      final ok = coy * w + cox;
       final diff = (ctx.r[ik] - ctx.r[ok]).abs() +
           (ctx.g[ik] - ctx.g[ok]).abs() +
           (ctx.b[ik] - ctx.b[ok]).abs();
       final inL = ctx.luma[ik];
       final outL = ctx.luma[ok];
-      if (diff >= 24 && inL >= outL - 12) supported++;
+      if (diff >= 22 && inL >= outL - 12) supported++;
       // Local peak gradient within ±2px along normal.
       var pk = 0.0;
       for (var d = -2; d <= 2; d++) {

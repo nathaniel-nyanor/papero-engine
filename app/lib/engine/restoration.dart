@@ -84,6 +84,50 @@ Analysis analyzePage(Raster source) {
   return measure(copy);
 }
 
+/// Fast analysis for phone modes (`Color`, `B&W`, `Gray`). Uses integer
+/// downscaling and skips archival sheet/plate estimation.
+Analysis analyzePhonePage(Raster source, {required bool alreadyCropped}) {
+  final w = source.width;
+  final h = source.height;
+  if (w <= 0 || h <= 0) {
+    throw ArgumentError('Choose a page with nonzero dimensions.');
+  }
+  final target = alreadyCropped ? 640 : 720;
+  final scale = math.min(1.0, target / math.max(w, h));
+  final tw = math.max(1, (w * scale).round());
+  final th = math.max(1, (h * scale).round());
+  Raster copy;
+  if (tw == w && th == h) {
+    copy = source;
+  } else {
+    final src = source.data;
+    final out = Uint8ClampedList(tw * th * 4);
+    for (var y = 0; y < th; y++) {
+      final y0 = (y * h) ~/ th;
+      final y1 = math.min(h - 1, (y0 + (((y + 1) * h) ~/ th)) >> 1);
+      final r0 = y0 * w;
+      final r1 = y1 * w;
+      for (var x = 0; x < tw; x++) {
+        final x0 = (x * w) ~/ tw;
+        final x1 = math.min(w - 1, (x0 + (((x + 1) * w) ~/ tw)) >> 1);
+        final i00 = (r0 + x0) * 4;
+        final i10 = (r0 + x1) * 4;
+        final i01 = (r1 + x0) * 4;
+        final i11 = (r1 + x1) * 4;
+        final o = (y * tw + x) * 4;
+        out[o] = (src[i00] + src[i10] + src[i01] + src[i11] + 2) >> 2;
+        out[o + 1] =
+            (src[i00 + 1] + src[i10 + 1] + src[i01 + 1] + src[i11 + 1] + 2) >> 2;
+        out[o + 2] =
+            (src[i00 + 2] + src[i10 + 2] + src[i01 + 2] + src[i11 + 2] + 2) >> 2;
+        out[o + 3] = 255;
+      }
+    }
+    copy = Raster(width: tw, height: th, data: out);
+  }
+  return measurePhone(copy, sidewaysOnly: alreadyCropped);
+}
+
 /// Single-pass affine resampling (rotate, scale, translate) with paper-grain
 /// extension, replacing HTML5 Canvas 2D transforms.
 Raster _composeAffine({

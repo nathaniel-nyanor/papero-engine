@@ -245,10 +245,28 @@ class AppState extends ChangeNotifier {
     return newIds;
   }
 
+  Future<void> _runBounded(
+    List<Future<void> Function()> tasks, {
+    int concurrency = 2,
+  }) async {
+    if (tasks.isEmpty) return;
+    var next = 0;
+    final workers = tasks.length < concurrency ? tasks.length : concurrency;
+    await Future.wait([
+      for (var w = 0; w < workers; w++)
+        () async {
+          while (next < tasks.length) {
+            final index = next++;
+            await tasks[index]();
+          }
+        }(),
+    ]);
+  }
+
   Future<void> _processSelectedPages(String docId, List<String> pageIds) async {
-    for (final pageId in pageIds) {
-      await _processSinglePage(docId, pageId);
-    }
+    await _runBounded([
+      for (final pageId in pageIds) () => _processSinglePage(docId, pageId),
+    ]);
   }
 
   Future<void> renameDocument(String docId, String newTitle) async {
@@ -518,7 +536,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
 
     Map<int, Registration> regs = const {};
-    if (doc.matchMargins && doc.pages.length > 1) {
+    final needsAutoRegistration = doc.matchMargins &&
+        doc.pages.length > 1 &&
+        doc.pages.any((p) => p.enhanceMode == EnhanceMode.paperoAuto);
+    if (needsAutoRegistration) {
       final analyses = <int, Analysis>{};
       final sizes = <PageSize>[];
       for (var i = 0; i < pageIds.length; i++) {
@@ -543,13 +564,14 @@ class AppState extends ChangeNotifier {
       }
     }
 
-    for (var i = 0; i < pageIds.length; i++) {
-      await _processSinglePage(
-        docId,
-        pageIds[i],
-        registration: regs[i],
-      );
-    }
+    await _runBounded([
+      for (var i = 0; i < pageIds.length; i++)
+        () => _processSinglePage(
+              docId,
+              pageIds[i],
+              registration: regs[i],
+            ),
+    ]);
   }
 
   Future<void> _processSinglePage(

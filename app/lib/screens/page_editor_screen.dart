@@ -155,11 +155,17 @@ class _PageEditorScreenState extends State<PageEditorScreen> {
       if (choice == 'camera') {
         final photo = await _picker.pickImage(
           source: ImageSource.camera,
-          imageQuality: 96,
+          maxWidth: 2600,
+          maxHeight: 2600,
+          imageQuality: 94,
         );
         if (photo != null) paths = [photo.path];
       } else {
-        final picked = await _picker.pickMultiImage(imageQuality: 96);
+        final picked = await _picker.pickMultiImage(
+          maxWidth: 2600,
+          maxHeight: 2600,
+          imageQuality: 94,
+        );
         paths = picked.map((x) => x.path).toList();
       }
     } catch (_) {

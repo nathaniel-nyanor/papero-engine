@@ -94,6 +94,17 @@ class DocumentStore {
         await file.delete();
       } catch (_) {}
     }
+    final rootPdfDir = await pdfDir();
+    final parent = file.parent;
+    final segments = parent.uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (parent.path != rootPdfDir.path &&
+        segments.isNotEmpty &&
+        segments.last == record.id &&
+        await parent.exists()) {
+      try {
+        await parent.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   Future<String> copyPageFile(

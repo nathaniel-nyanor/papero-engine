@@ -41,6 +41,7 @@ class PageDiagnostics {
   final EnhanceMode enhanceMode;
   final bool cropApplied;
   final bool likelySideways;
+  final bool deblurred;
 
   const PageDiagnostics({
     required this.angle,
@@ -63,6 +64,7 @@ class PageDiagnostics {
     this.enhanceMode = EnhanceMode.paperoAuto,
     this.cropApplied = false,
     this.likelySideways = false,
+    this.deblurred = false,
   });
 
   factory PageDiagnostics.fromAnalysis(
@@ -71,6 +73,7 @@ class PageDiagnostics {
     int height, {
     EnhanceMode enhanceMode = EnhanceMode.paperoAuto,
     bool cropApplied = false,
+    bool deblurred = false,
   }) {
     final stock = a.stock;
     final hasFrame = stock != null &&
@@ -102,6 +105,7 @@ class PageDiagnostics {
       enhanceMode: enhanceMode,
       cropApplied: cropApplied,
       likelySideways: a.likelySideways,
+      deblurred: deblurred,
     );
   }
 
@@ -117,6 +121,7 @@ class PageDiagnostics {
         notes.add('Levelled ${angle.abs().toStringAsFixed(1)}°');
       }
       notes.add('Shadows flattened');
+      if (deblurred) notes.add('Deblurred');
     } else if (!paperoApplied) {
       if (angle.abs() >= 0.05) {
         notes.add('Levelled ${angle.abs().toStringAsFixed(1)}°');
@@ -124,6 +129,7 @@ class PageDiagnostics {
       } else {
         notes.add('Auto-detect skipped (no clean edges)');
       }
+      if (deblurred) notes.add('Deblurred');
     } else {
       if (isPhotoCapture) {
         notes.add('Perspective corrected');
@@ -134,6 +140,7 @@ class PageDiagnostics {
         notes.add('Already level');
       }
       if (hasShadows) notes.add('Shadows softened');
+      if (deblurred) notes.add('Deblurred');
       if (hasBleed) notes.add('Show-through reduced');
       if (isRuled) notes.add('Ruled frame detected');
     }
@@ -188,6 +195,7 @@ class PageDiagnostics {
         'enhanceMode': enhanceMode.index,
         'cropApplied': cropApplied,
         'likelySideways': likelySideways,
+        'deblurred': deblurred,
       };
 
   factory PageDiagnostics.fromJson(Map<String, dynamic> json) =>
@@ -214,6 +222,7 @@ class PageDiagnostics {
                 .clamp(0, EnhanceMode.values.length - 1)],
         cropApplied: json['cropApplied'] as bool? ?? false,
         likelySideways: json['likelySideways'] as bool? ?? false,
+        deblurred: json['deblurred'] as bool? ?? false,
       );
 }
 

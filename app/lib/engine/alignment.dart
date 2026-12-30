@@ -48,15 +48,33 @@ _AxisResult? _axis(
   final along = <double>[];
   final across = <double>[];
 
-  for (var j = first; j < last; j += step) {
-    var p = vertical ? j * w + start : start * w + j;
-    for (var k = start; k < end; k++, p += stride) {
-      final a = lightness[p - stride];
-      final b = lightness[p];
-      if ((a < 158) == (b < 158) || (a - b).abs() < 15) continue;
-      along.add((j - span / 2) * (vertical ? -1.0 : 1.0));
-      across.add(k - 1 + (158 - a) / (b - a) + pad + (b > a ? length : 0));
+  void collectEdges(double thresh, int minJump, int spanStep) {
+    final strideSpan = spanStep * stride;
+    for (var j = first; j < last; j += step) {
+      var p = vertical ? j * w + start : start * w + j;
+      final kStart = math.max(start, spanStep);
+      final kEnd = math.min(end, depth - spanStep);
+      p = vertical ? j * w + kStart : kStart * w + j;
+      for (var k = kStart; k < kEnd; k++, p += stride) {
+        final a = lightness[p - stride];
+        final b = lightness[p];
+        if ((a < thresh) == (b < thresh)) continue;
+        final jump = spanStep == 1
+            ? (a - b).abs()
+            : (lightness[p + strideSpan - stride] - lightness[p - strideSpan])
+                .abs();
+        if (jump < minJump) continue;
+        along.add((j - span / 2) * (vertical ? -1.0 : 1.0));
+        across.add(k - 1 + (thresh - a) / (b - a) + pad + (b > a ? length : 0));
+      }
     }
+  }
+
+  collectEdges(158, 15, 1);
+  if (along.length < 450) {
+    along.clear();
+    across.clear();
+    collectEdges(192, 13, 3);
   }
   if (along.length < 150) return null;
 
@@ -171,8 +189,9 @@ _AxisResult? _axis(
   final horizontal = _axis(lightness, w, h, false, region);
   final vertical = _axis(lightness, w, h, true, region);
   final likelySideways = vertical != null &&
-      vertical.confidence > 1.55 &&
-      (horizontal == null || vertical.confidence > horizontal.confidence * 1.42);
+      vertical.confidence > 1.72 &&
+      vertical.distinct > 1.14 &&
+      (horizontal == null || vertical.confidence > horizontal.confidence * 1.55);
   if (horizontal != null &&
       vertical != null &&
       (horizontal.angle - vertical.angle).abs() < 0.24 &&
@@ -749,9 +768,10 @@ Analysis measure(Raster raster) {
     final horizontal = _axis(normLuma, w, h, false, region);
     final vertical = _axis(normLuma, w, h, true, region);
     final likelySideways = vertical != null &&
-        vertical.confidence > 1.55 &&
+        vertical.confidence > 1.72 &&
+        vertical.distinct > 1.14 &&
         (horizontal == null ||
-            vertical.confidence > horizontal.confidence * 1.42);
+            vertical.confidence > horizontal.confidence * 1.55);
     final angleInfo = _angleOf(
       normLuma,
       w,
@@ -883,6 +903,43 @@ Analysis measure(Raster raster) {
     ruled: ruled,
     corners: clipped ? null : corners,
     likelySideways: likelySideways,
+    aspect: w / h,
+  );
+}
+
+/// Lightweight analysis for phone modes (`Color`, `B&W`, `Gray`).
+/// Measures only paper color, illumination-normalized skew angle, and sideways
+/// detection — skipping expensive archival sheet/plate/stock estimation.
+Analysis measurePhone(Raster raster, {bool sidewaysOnly = false}) {
+  final w = raster.width;
+  final h = raster.height;
+  final s = samplePaper(raster);
+  if (w < 150 || h < 150) {
+    return Analysis(
+      angle: 0,
+      shift: 0,
+      unrotatedShift: 0,
+      review: false,
+      paper: s.color,
+      stock: null,
+      aspect: w / math.max(1, h),
+    );
+  }
+  final normLuma = normalizeIlluminationLuma(s.luma, w, h);
+  final angleInfo = _angleOf(
+    normLuma,
+    w,
+    h,
+    Bounds(left: 0, right: 1, top: 0, bottom: 1),
+  );
+  return Analysis(
+    angle: sidewaysOnly ? 0.0 : angleInfo.angle,
+    shift: 0,
+    unrotatedShift: 0,
+    review: angleInfo.likelySideways,
+    paper: s.color,
+    stock: null,
+    likelySideways: angleInfo.likelySideways,
     aspect: w / h,
   );
 }
